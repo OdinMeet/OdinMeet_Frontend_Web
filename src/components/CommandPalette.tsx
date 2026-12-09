@@ -118,11 +118,12 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   }, [open, query]);
 
   const qLower = query.trim().toLowerCase();
-  const mergedUsers = (remoteUsers.length > 0 ? remoteUsers : knownUsers).filter((u) =>
-    !qLower
+  const mergedUsers = (remoteUsers.length > 0 ? remoteUsers : knownUsers).filter((u) => {
+    if (/^v1(\b|[\s#_-]*\d*)$/i.test(u.display_name.trim())) return false;
+    return !qLower
       ? true
-      : u.display_name.toLowerCase().includes(qLower) || u.email.toLowerCase().includes(qLower)
-  );
+      : u.display_name.toLowerCase().includes(qLower) || u.email.toLowerCase().includes(qLower);
+  });
 
   const filteredMeetings = [
     ...(codeMatch ? [codeMatch] : []),

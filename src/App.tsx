@@ -32,6 +32,11 @@ type ActiveScreen =
   | { kind: 'chat'; conversation: ConversationSummary; person: DialPerson | null }
   | { kind: 'meeting'; joinData: JoinMeetingResponse; mode: 'audio' | 'video' | 'screen' };
 
+const isPlaceholderUser = (u: { display_name: string; email?: string }) => {
+  const name = u.display_name.trim();
+  return /^v1(\b|[\s#_-]*\d*)$/i.test(name);
+};
+
 export function App() {
   const [booting, setBooting] = useState(true);
   const [me, setMe] = useState<UserProfile | null>(null);
@@ -172,7 +177,7 @@ export function App() {
   const teammates: DialPerson[] = useMemo(() => {
     const byId = new Map<string, DialPerson>();
     for (const u of globalUsers) {
-      if (u.id === me?.id || u.status !== 'active') continue;
+      if (u.id === me?.id || u.status !== 'active' || isPlaceholderUser(u)) continue;
       byId.set(u.id, {
         id: u.id,
         display_name: u.display_name,
@@ -183,7 +188,7 @@ export function App() {
       });
     }
     for (const m of members) {
-      if (m.user_id === me?.id) continue;
+      if (m.user_id === me?.id || isPlaceholderUser(m)) continue;
       byId.set(m.user_id, {
         id: m.user_id,
         display_name: m.display_name,
@@ -198,9 +203,11 @@ export function App() {
 
   const knownUsers: UserProfile[] = useMemo(() => {
     const map = new Map<string, UserProfile>();
-    for (const u of globalUsers) map.set(u.id, u);
+    for (const u of globalUsers) {
+      if (!isPlaceholderUser(u)) map.set(u.id, u);
+    }
     for (const m of members) {
-      if (!map.has(m.user_id)) {
+      if (!map.has(m.user_id) && !isPlaceholderUser(m)) {
         map.set(m.user_id, {
           id: m.user_id,
           email: m.email,
@@ -255,13 +262,31 @@ export function App() {
     }
   };
 
+  const ensureWorkspaceId = useCallback(async (): Promise<string> => {
+    if (activeWorkspaceId) return activeWorkspaceId;
+    const existing = await workspacesApi.list();
+    if (existing.length > 0) {
+      const id = existing[0].workspace.id;
+      setWorkspaces(existing);
+      setActiveWorkspaceId(id);
+      return id;
+    }
+    const slug = `studio-${Math.random().toString(36).slice(2, 8)}`;
+    const created = await workspacesApi.create({ name: 'OdinMeet Studio', slug });
+    setWorkspaces([{ workspace: created, role: 'owner' }]);
+    setActiveWorkspaceId(created.id);
+    return created.id;
+  }, [activeWorkspaceId]);
+
   const handleStartCall = async (
     mode: 'audio' | 'video' | 'screen',
     title: string,
     options?: { conversationId?: string; inviteeEmails?: string[] }
   ) => {
     try {
+      const workspaceId = await ensureWorkspaceId();
       const mtg = await meetingsApi.create({
+        workspace_id: workspaceId,
         title,
         meeting_type: 'instant',
         allow_screen_share: true,

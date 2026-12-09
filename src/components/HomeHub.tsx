@@ -51,7 +51,10 @@ export const HomeHub: React.FC<HomeHubProps> = ({
   const displayChats = unreadList.length > 0 ? unreadList : conversations.slice(0, 4);
   const totalUnread = unreadList.reduce((acc, c) => acc + (c.unread_count ?? 0), 0);
 
-  const currentFocus = focusedPerson ?? teammates[0] ?? null;
+  const currentFocus =
+    focusedPerson && teammates.some((t) => t.id === focusedPerson.id)
+      ? focusedPerson
+      : teammates[0] ?? null;
 
   return (
     <div
