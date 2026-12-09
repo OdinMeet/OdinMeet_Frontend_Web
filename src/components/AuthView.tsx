@@ -42,7 +42,13 @@ export const AuthView: React.FC<AuthViewProps> = ({ onAuthenticated, onJoinByCod
         await onJoinByCode(joinCode.trim(), guestName.trim());
       }
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Unable to complete request. Please try again.');
+      setError(
+        err instanceof ApiError
+          ? err.message
+          : err instanceof Error
+          ? `${err.message} (check backend CORS for this origin)`
+          : 'Unable to complete request. Please try again.'
+      );
     } finally {
       setLoading(false);
     }
