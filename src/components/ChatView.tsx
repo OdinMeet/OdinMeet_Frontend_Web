@@ -50,6 +50,7 @@ interface ChatViewProps {
   onOpenSearch: () => void;
   onSelectTeammate: (person: DialPerson) => void;
   onStartCall: (mode: 'audio' | 'video' | 'screen', title: string) => void;
+  onJoinMeetingCode?: (joinCode: string) => void;
 }
 
 export const ChatView: React.FC<ChatViewProps> = ({
@@ -61,6 +62,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
   onOpenSearch,
   onSelectTeammate,
   onStartCall,
+  onJoinMeetingCode,
 }) => {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [loadingMessages, setLoadingMessages] = useState(true);
@@ -539,6 +541,34 @@ export const ChatView: React.FC<ChatViewProps> = ({
                     }}
                   >
                     {msg.body && <div style={{ whiteSpace: 'pre-wrap' }}>{msg.body}</div>}
+
+                    {onJoinMeetingCode && (() => {
+                      const match = msg.body?.match(/Join Code:\s*([A-Za-z0-9_-]+)/);
+                      if (!match) return null;
+                      const code = match[1];
+                      return (
+                        <button
+                          type="button"
+                          onClick={() => onJoinMeetingCode(code)}
+                          style={{
+                            marginTop: 8,
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 6,
+                            padding: '6px 12px',
+                            borderRadius: 9999,
+                            border: '1px solid var(--border-subtle)',
+                            background: '#ffffff',
+                            color: 'var(--accent-green)',
+                            fontSize: 12.5,
+                            fontWeight: 600,
+                            cursor: 'pointer',
+                          }}
+                        >
+                          <Video size={13} /> Join Meeting ({code}) →
+                        </button>
+                      );
+                    })()}
 
                     {msg.gif_url && (
                       <img

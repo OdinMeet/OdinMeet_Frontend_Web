@@ -172,14 +172,14 @@ export function App() {
   const teammates: DialPerson[] = useMemo(() => {
     const byId = new Map<string, DialPerson>();
     for (const u of globalUsers) {
-      if (u.id === me?.id) continue;
+      if (u.id === me?.id || u.status !== 'active') continue;
       byId.set(u.id, {
         id: u.id,
         display_name: u.display_name,
         email: u.email,
         avatar_url: u.avatar_url,
         role_label: 'Studio Member',
-        online: u.status === 'active',
+        online: true,
       });
     }
     for (const m of members) {
@@ -193,21 +193,7 @@ export function App() {
         online: true,
       });
     }
-    const list = Array.from(byId.values());
-    if (list.length > 0) return list;
-    if (me) {
-      return [
-        {
-          id: me.id,
-          display_name: me.display_name,
-          email: me.email,
-          avatar_url: me.avatar_url,
-          role_label: 'Studio Member',
-          online: true,
-        },
-      ];
-    }
-    return [];
+    return Array.from(byId.values());
   }, [globalUsers, members, me]);
 
   const knownUsers: UserProfile[] = useMemo(() => {
@@ -269,15 +255,27 @@ export function App() {
     }
   };
 
-  const handleStartCall = async (mode: 'audio' | 'video' | 'screen', title: string) => {
+  const handleStartCall = async (
+    mode: 'audio' | 'video' | 'screen',
+    title: string,
+    options?: { conversationId?: string; inviteeEmails?: string[] }
+  ) => {
     try {
       const mtg = await meetingsApi.create({
-        ...(activeWorkspaceId ? { workspace_id: activeWorkspaceId } : {}),
         title,
         meeting_type: 'instant',
         allow_screen_share: true,
         allow_chat: true,
+        ...(options?.inviteeEmails?.length ? { invitee_emails: options.inviteeEmails } : {}),
       });
+      if (options?.conversationId) {
+        const label = mode === 'audio' ? 'Audio Call' : mode === 'screen' ? 'Screen Share' : 'Video Call';
+        conversationsApi
+          .sendMessage(options.conversationId, {
+            body: `Started a ${label}: ${mtg.title}\nJoin Code: ${mtg.join_code}`,
+          })
+          .catch(() => {});
+      }
       const joinData = await meetingsApi.join(mtg.id, {});
       setMeetings((prev) => [mtg, ...prev]);
       setScreen({ kind: 'meeting', joinData, mode });
@@ -376,7 +374,22 @@ export function App() {
           onBackHome={() => setScreen({ kind: 'home' })}
           onOpenSearch={() => setPaletteOpen(true)}
           onSelectTeammate={(p) => void openChatWithPerson(p)}
-          onStartCall={(mode, title) => void handleStartCall(mode, title)}
+          onStartCall={(mode, title) => {
+            const inviteeEmails = screen.person?.email ? [screen.person.email] : undefined;
+            void handleStartCall(mode, title, {
+              conversationId: screen.conversation.id,
+              inviteeEmails,
+            });
+          }}
+          onJoinMeetingCode={async (code) => {
+            try {
+              const mtg = await meetingsApi.getByCode(code);
+              const joinData = await meetingsApi.join(mtg.id, {});
+              setScreen({ kind: 'meeting', joinData, mode: 'video' });
+            } catch (err) {
+              setGlobalError(err instanceof ApiError ? err.message : 'Unable to join meeting.');
+            }
+          }}
         />
       )}
 

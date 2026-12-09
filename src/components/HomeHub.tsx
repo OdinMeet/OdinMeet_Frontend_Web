@@ -36,14 +36,7 @@ export const HomeHub: React.FC<HomeHubProps> = ({
   const [dialAngle, setDialAngle] = useState(0);
   const [audioOn, setAudioOn] = useState(detentAudio.isEnabled());
   const [focusedPerson, setFocusedPerson] = useState<DialPerson | null>(
-    teammates[0] ?? {
-      id: me.id,
-      display_name: me.display_name,
-      email: me.email,
-      avatar_url: me.avatar_url,
-      role_label: 'Studio Member',
-      online: true,
-    }
+    teammates[0] ?? null
   );
   const [unreadExpanded, setUnreadExpanded] = useState(true);
 
