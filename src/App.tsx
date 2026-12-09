@@ -179,6 +179,16 @@ export function App() {
 
   const teammates: DialPerson[] = useMemo(() => {
     const byId = new Map<string, DialPerson>();
+    if (me) {
+      byId.set(me.id, {
+        id: me.id,
+        display_name: me.display_name,
+        email: me.email,
+        avatar_url: me.avatar_url,
+        role_label: 'You • Personal Notes',
+        online: true,
+      });
+    }
     for (const u of globalUsers) {
       if (u.id === me?.id || u.status !== 'active' || isPlaceholderUser(u)) continue;
       byId.set(u.id, {
