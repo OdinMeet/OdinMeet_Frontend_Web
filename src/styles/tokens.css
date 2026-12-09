@@ -1,0 +1,110 @@
+:root {
+  --bg-canvas: #F7FAF6;
+  --bg-surface: #FFFFFF;
+  --bg-sage-soft: #EEF3EC;
+  --bg-sage-header: #F2F6F0;
+  --bg-dark-canvas: #111512;
+  --bg-dark-tile: #1A201C;
+
+  --accent-green: #065F2A;
+  --accent-green-hover: #054D22;
+  --accent-green-light: #E6F2EA;
+  --online-dot: #16A34A;
+  --speaker-ring: #4ADE80;
+  --danger: #C81E1E;
+  --danger-hover: #A61717;
+
+  --text-primary: #111814;
+  --text-secondary: #5A675E;
+  --text-muted: #7C8A80;
+
+  --border-subtle: #DCE5DA;
+  --border-strong: #C8D6C5;
+
+  --shadow-card: 0 10px 30px -10px rgba(17, 24, 20, 0.08), 0 2px 8px -2px rgba(17, 24, 20, 0.04);
+  --shadow-pill: 0 4px 14px rgba(17, 24, 20, 0.08);
+  --shadow-dock: 0 12px 32px rgba(0, 0, 0, 0.35);
+
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 18px;
+  --radius-xl: 24px;
+  --radius-full: 9999px;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+button,
+input,
+textarea,
+select {
+  font-family: inherit;
+}
+
+:where(a:any-link, button, input, textarea, select):focus-visible {
+  outline: 2px solid var(--accent-green);
+  outline-offset: 2px;
+}
+
+/* Native <dialog> modal scroll containment (Modern Web Guidance) */
+dialog:modal {
+  overscroll-behavior: contain;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  padding: 0;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  box-shadow: 0 24px 64px rgba(17, 24, 20, 0.18);
+  max-width: min(640px, calc(100vw - 32px));
+  width: 100%;
+}
+
+dialog::backdrop {
+  background: rgba(17, 24, 20, 0.38);
+  backdrop-filter: blur(4px);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+.visually-hidden:where(:not(:focus-within, :active)) {
+  position: absolute !important;
+  clip-path: inset(50%) !important;
+  overflow: hidden !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  white-space: nowrap !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
