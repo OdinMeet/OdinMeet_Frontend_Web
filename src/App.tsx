@@ -34,7 +34,10 @@ type ActiveScreen =
 
 const isPlaceholderUser = (u: { display_name: string; email?: string }) => {
   const name = u.display_name.trim();
-  return /^v1(\b|[\s#_-]*\d*)$/i.test(name);
+  return (
+    /^v1(\b|[\s#_-]*\d*)$/i.test(name) ||
+    /^verify\s+(one|two|three|\d+)/i.test(name)
+  );
 };
 
 export function App() {

@@ -119,7 +119,10 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
 
   const qLower = query.trim().toLowerCase();
   const mergedUsers = (remoteUsers.length > 0 ? remoteUsers : knownUsers).filter((u) => {
-    if (/^v1(\b|[\s#_-]*\d*)$/i.test(u.display_name.trim())) return false;
+    const name = u.display_name.trim();
+    if (/^v1(\b|[\s#_-]*\d*)$/i.test(name) || /^verify\s+(one|two|three|\d+)/i.test(name)) {
+      return false;
+    }
     return !qLower
       ? true
       : u.display_name.toLowerCase().includes(qLower) || u.email.toLowerCase().includes(qLower);
