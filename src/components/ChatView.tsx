@@ -91,11 +91,20 @@ export const ChatView: React.FC<ChatViewProps> = ({
       ? `${conversation.participants?.length ?? 2} members • Group Chat`
       : `Available • ${activePerson?.role_label || otherParticipant?.status || 'Studio Teammate'}`;
 
-  // Load initial messages
+  // Load initial messages, background, and mark as read
   useEffect(() => {
     let cancelled = false;
     setLoadingMessages(true);
     setError(null);
+    conversationsApi.markRead(conversation.id).catch(() => {});
+    conversationsApi
+      .getBackground(conversation.id)
+      .then((res) => {
+        if (!cancelled && res?.background?.theme) {
+          setBgTheme(res.background.theme);
+        }
+      })
+      .catch(() => {});
     conversationsApi
       .messages(conversation.id)
       .then((list) => {
@@ -193,12 +202,18 @@ export const ChatView: React.FC<ChatViewProps> = ({
     setSending(true);
     setError(null);
     try {
-      const sent = await conversationsApi.sendMessage(conversation.id, {
-        body: text || (selectedGif ? 'Sent a GIF' : 'Shared an attachment'),
-        attachment_ids: pendingAttachments.map((a) => a.id),
-        ...(selectedGif ? { gif_url: selectedGif } : {}),
-        ...(showSchedule && scheduledFor ? { scheduled_for: new Date(scheduledFor).toISOString() } : {}),
-      });
+      const sent =
+        showSchedule && scheduledFor
+          ? await conversationsApi.scheduleMessage(conversation.id, {
+              body: text || 'Scheduled message',
+              scheduled_for: new Date(scheduledFor).toISOString(),
+              attachment_ids: pendingAttachments.map((a) => a.id),
+            })
+          : await conversationsApi.sendMessage(conversation.id, {
+              body: text || (selectedGif ? 'Sent a GIF' : 'Shared an attachment'),
+              attachment_ids: pendingAttachments.map((a) => a.id),
+              ...(selectedGif ? { gif_url: selectedGif } : {}),
+            });
       setMessages((prev) => (prev.some((m) => m.id === sent.id) ? prev : [...prev, sent]));
       setDraft('');
       setPendingAttachments([]);

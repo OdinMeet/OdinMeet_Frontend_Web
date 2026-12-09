@@ -38,6 +38,7 @@ export function App() {
   const [workspaces, setWorkspaces] = useState<WorkspaceWithRole[]>([]);
   const [activeWorkspaceId, setActiveWorkspaceId] = useState<string | null>(null);
   const [members, setMembers] = useState<WorkspaceMemberDetail[]>([]);
+  const [globalUsers, setGlobalUsers] = useState<UserProfile[]>([]);
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
   const [meetings, setMeetings] = useState<Meeting[]>([]);
   const [screen, setScreen] = useState<ActiveScreen>({ kind: 'home' });
@@ -85,10 +86,11 @@ export function App() {
 
   const loadWorkspaceData = useCallback(async (user: UserProfile) => {
     setProfileNameInput(user.display_name);
-    const [wsRes, convRes, mtgRes] = await Promise.allSettled([
+    const [wsRes, convRes, mtgRes, usersRes] = await Promise.allSettled([
       workspacesApi.list(),
       conversationsApi.list(),
       meetingsApi.list(),
+      usersApi.search(''),
     ]);
 
     if (wsRes.status === 'fulfilled') {
@@ -107,6 +109,9 @@ export function App() {
     }
     if (mtgRes.status === 'fulfilled') {
       setMeetings(Array.isArray(mtgRes.value) ? mtgRes.value : []);
+    }
+    if (usersRes.status === 'fulfilled') {
+      setGlobalUsers(Array.isArray(usersRes.value) ? usersRes.value : []);
     }
   }, []);
 
@@ -165,17 +170,31 @@ export function App() {
   };
 
   const teammates: DialPerson[] = useMemo(() => {
-    const fromMembers = members
-      .filter((m) => m.user_id !== me?.id)
-      .map((m) => ({
+    const byId = new Map<string, DialPerson>();
+    for (const u of globalUsers) {
+      if (u.id === me?.id) continue;
+      byId.set(u.id, {
+        id: u.id,
+        display_name: u.display_name,
+        email: u.email,
+        avatar_url: u.avatar_url,
+        role_label: 'Studio Member',
+        online: u.status === 'active',
+      });
+    }
+    for (const m of members) {
+      if (m.user_id === me?.id) continue;
+      byId.set(m.user_id, {
         id: m.user_id,
         display_name: m.display_name,
         email: m.email,
         avatar_url: m.avatar_url,
         role_label: m.role.charAt(0).toUpperCase() + m.role.slice(1),
         online: true,
-      }));
-    if (fromMembers.length > 0) return fromMembers;
+      });
+    }
+    const list = Array.from(byId.values());
+    if (list.length > 0) return list;
     if (me) {
       return [
         {
@@ -189,21 +208,26 @@ export function App() {
       ];
     }
     return [];
-  }, [members, me]);
+  }, [globalUsers, members, me]);
 
-  const knownUsers: UserProfile[] = useMemo(
-    () =>
-      members.map((m) => ({
-        id: m.user_id,
-        email: m.email,
-        email_verified: true,
-        display_name: m.display_name,
-        avatar_url: m.avatar_url,
-        status: 'active',
-        created_at: m.created_at,
-      })),
-    [members]
-  );
+  const knownUsers: UserProfile[] = useMemo(() => {
+    const map = new Map<string, UserProfile>();
+    for (const u of globalUsers) map.set(u.id, u);
+    for (const m of members) {
+      if (!map.has(m.user_id)) {
+        map.set(m.user_id, {
+          id: m.user_id,
+          email: m.email,
+          email_verified: true,
+          display_name: m.display_name,
+          avatar_url: m.avatar_url,
+          status: 'active',
+          created_at: m.created_at,
+        });
+      }
+    }
+    return Array.from(map.values());
+  }, [globalUsers, members]);
 
   const sharedFiles = useMemo(() => {
     const items: Array<{
@@ -235,8 +259,8 @@ export function App() {
       return;
     }
     try {
-      const created = await conversationsApi.createDm(person.id, activeWorkspaceId ?? undefined);
-      setConversations((prev) => [created, ...prev]);
+      const created = await conversationsApi.createDm(person.id);
+      setConversations((prev) => [created, ...prev.filter((c) => c.id !== created.id)]);
       setScreen({ kind: 'chat', conversation: created, person });
     } catch (err) {
       setGlobalError(
@@ -246,13 +270,9 @@ export function App() {
   };
 
   const handleStartCall = async (mode: 'audio' | 'video' | 'screen', title: string) => {
-    if (!activeWorkspaceId) {
-      setGlobalError('Create or select a workspace first to start a LiveKit meeting.');
-      return;
-    }
     try {
       const mtg = await meetingsApi.create({
-        workspace_id: activeWorkspaceId,
+        ...(activeWorkspaceId ? { workspace_id: activeWorkspaceId } : {}),
         title,
         meeting_type: 'instant',
         allow_screen_share: true,
@@ -276,11 +296,7 @@ export function App() {
     e.preventDefault();
     if (!groupTitleInput.trim() || selectedGroupIds.length === 0) return;
     try {
-      const conv = await conversationsApi.createGroup(
-        groupTitleInput.trim(),
-        selectedGroupIds,
-        activeWorkspaceId ?? undefined
-      );
+      const conv = await conversationsApi.createGroup(groupTitleInput.trim(), selectedGroupIds);
       setConversations((prev) => [conv, ...prev]);
       setNewGroupOpen(false);
       setGroupTitleInput('');

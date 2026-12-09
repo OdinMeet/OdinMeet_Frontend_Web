@@ -90,7 +90,7 @@ export interface CreateWorkspaceRequest {
 }
 
 export interface CreateMeetingRequest {
-  workspace_id: string;
+  workspace_id?: string | null;
   title: string;
   description?: string | null;
   meeting_type?: MeetingType | null;

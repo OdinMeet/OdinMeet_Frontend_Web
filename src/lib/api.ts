@@ -56,17 +56,21 @@ export class ApiError extends Error {
 async function parseError(res: Response): Promise<ApiError> {
   let msg = `Request failed (${res.status})`;
   let code: string | undefined;
-  try {
-    const data = (await res.json()) as ApiErrorBody;
-    if (data?.error?.message) {
-      msg = data.error.message;
-      code = data.error.code;
-    } else if (data?.message) {
-      msg = data.message;
+  const rawText = await res.text().catch(() => '');
+  if (rawText) {
+    try {
+      const data = JSON.parse(rawText) as ApiErrorBody;
+      if (data?.error?.message) {
+        msg = data.error.message;
+        code = data.error.code;
+      } else if (data?.message) {
+        msg = data.message;
+      } else {
+        msg = rawText;
+      }
+    } catch {
+      msg = rawText;
     }
-  } catch {
-    const text = await res.text().catch(() => '');
-    if (text) msg = text;
   }
   return new ApiError(res.status, msg, code);
 }
@@ -256,55 +260,88 @@ export const meetingsApi = {
 // --- Conversations & Attachments ---
 export const conversationsApi = {
   list: () => apiFetch<ConversationSummary[]>('/api/v1/conversations'),
-  createDm: (participantId: string, workspaceId?: string) =>
-    apiFetch<ConversationSummary>('/api/v1/conversations', {
+  createDm: (peerUserId: string) =>
+    apiFetch<ConversationSummary>('/api/v1/conversations/direct', {
       method: 'POST',
-      body: JSON.stringify({
-        kind: 'dm',
-        participant_ids: [participantId],
-        ...(workspaceId ? { workspace_id: workspaceId } : {}),
-      }),
+      body: JSON.stringify({ peer_user_id: peerUserId }),
     }),
-  createGroup: (title: string, participantIds: string[], workspaceId?: string) =>
-    apiFetch<ConversationSummary>('/api/v1/conversations', {
+  createGroup: (title: string, memberIds: string[]) =>
+    apiFetch<ConversationSummary>('/api/v1/conversations/group', {
       method: 'POST',
       body: JSON.stringify({
-        kind: 'group',
         title,
-        participant_ids: participantIds,
-        ...(workspaceId ? { workspace_id: workspaceId } : {}),
+        member_ids: memberIds,
       }),
     }),
   messages: (conversationId: string) =>
-    apiFetch<ChatMessage[]>(`/api/v1/conversations/${conversationId}/messages`),
+    apiFetch<ChatMessage[]>(`/api/v1/conversations/${conversationId}/messages/rich`).catch(() =>
+      apiFetch<ChatMessage[]>(`/api/v1/conversations/${conversationId}/messages`)
+    ),
+  searchMessages: (conversationId: string, q: string) =>
+    apiFetch<ChatMessage[]>(
+      `/api/v1/conversations/${conversationId}/messages/search?q=${encodeURIComponent(q)}`
+    ),
   sendMessage: (
     conversationId: string,
     payload: {
       body: string;
+      reply_to_id?: string;
       attachment_ids?: string[];
       gif_url?: string;
-      scheduled_for?: string;
     }
   ) =>
     apiFetch<ChatMessage>(`/api/v1/conversations/${conversationId}/messages`, {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
-  toggleReaction: (conversationId: string, messageId: string, emoji: string) =>
-    apiFetch<ChatMessage>(`/api/v1/conversations/${conversationId}/messages/${messageId}/reactions`, {
+  scheduleMessage: (
+    conversationId: string,
+    payload: {
+      body: string;
+      scheduled_for: string;
+      attachment_ids?: string[];
+    }
+  ) =>
+    apiFetch<ChatMessage>(`/api/v1/conversations/${conversationId}/scheduled-messages`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  editMessage: (messageId: string, body: string) =>
+    apiFetch<ChatMessage>(`/api/v1/messages/${messageId}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ body }),
+    }),
+  deleteMessage: (messageId: string) =>
+    apiFetch<void>(`/api/v1/messages/${messageId}`, {
+      method: 'DELETE',
+    }),
+  toggleReaction: (_conversationId: string, messageId: string, emoji: string) =>
+    apiFetch<ChatMessage>(`/api/v1/messages/${messageId}/reactions`, {
       method: 'POST',
       body: JSON.stringify({ emoji }),
     }),
+  markRead: (conversationId: string) =>
+    apiFetch<void>(`/api/v1/conversations/${conversationId}/read`, {
+      method: 'POST',
+      body: JSON.stringify({}),
+    }),
+  sendTyping: (conversationId: string) =>
+    apiFetch<void>(`/api/v1/conversations/${conversationId}/typing`, {
+      method: 'POST',
+      body: JSON.stringify({}),
+    }),
+  getBackground: (conversationId: string) =>
+    apiFetch<{ background?: { theme?: string } }>(`/api/v1/conversations/${conversationId}/background`),
   updateBackground: (conversationId: string, backgroundTheme: string) =>
-    apiFetch<ConversationSummary>(`/api/v1/conversations/${conversationId}`, {
-      method: 'PATCH',
-      body: JSON.stringify({ background_theme: backgroundTheme }),
+    apiFetch<unknown>(`/api/v1/conversations/${conversationId}/background`, {
+      method: 'PUT',
+      body: JSON.stringify({ background: { theme: backgroundTheme } }),
     }),
 };
 
 export const attachmentsApi = {
   presign: (file: File, conversationId?: string) =>
-    apiFetch<PresignAttachmentResponse>('/api/v1/attachments/presign', {
+    apiFetch<PresignAttachmentResponse>('/api/v1/attachments/presign-upload', {
       method: 'POST',
       body: JSON.stringify({
         file_name: file.name,
