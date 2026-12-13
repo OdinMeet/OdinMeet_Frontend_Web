@@ -141,6 +141,7 @@ export interface Meeting {
 
 export interface JoinMeetingRequest {
   guest_name?: string | null;
+  guest_token?: string | null;
   password?: string | null;
 }
 
@@ -165,6 +166,7 @@ export interface JoinMeetingResponse {
   meeting: Meeting;
   role: MeetingRole;
   identity: string;
+  guest_token?: string | null;
   room_name?: string | null;
   livekit_url?: string | null;
   livekit_token?: string | null;

@@ -173,7 +173,28 @@ export function App() {
 
   const handleJoinByCode = async (joinCode: string, guestName: string) => {
     const mtg = await meetingsApi.getByCode(joinCode);
-    const joinData = await meetingsApi.join(mtg.id, { guest_name: guestName });
+    let joinData = await meetingsApi.join(mtg.id, { guest_name: guestName });
+
+    // External guests always wait for the host, even when the meeting's
+    // waiting-room toggle is off. Re-join with the stable guest token until
+    // the host admits them, so the room can connect with a LiveKit token.
+    let attempts = 0;
+    while (!joinData.admitted) {
+      const guestToken = joinData.guest_token;
+      if (!guestToken) {
+        throw new Error('Missing guest token. Please try again.');
+      }
+      if (attempts >= 36) {
+        throw new Error('Still waiting for the host to admit you. Please try again.');
+      }
+      await new Promise((resolve) => setTimeout(resolve, 5000));
+      joinData = await meetingsApi.join(mtg.id, { guest_token: guestToken });
+      if (joinData.waiting_status === 'rejected') {
+        throw new Error('You were rejected from this meeting.');
+      }
+      attempts += 1;
+    }
+
     setScreen({ kind: 'meeting', joinData, mode: 'video' });
   };
 
