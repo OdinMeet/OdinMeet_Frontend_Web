@@ -67,9 +67,12 @@ export default function App() {
 
   // Dialog form state
   const [newMeetingTitle, setNewMeetingTitle] = useState('');
+  const [newMeetingDescription, setNewMeetingDescription] = useState('');
   const [newMeetingType, setNewMeetingType] = useState<MeetingType>('instant');
   const [newMeetingStart, setNewMeetingStart] = useState('');
+  const [newMeetingEnd, setNewMeetingEnd] = useState('');
   const [newMeetingRrule, setNewMeetingRrule] = useState('');
+  const [newMeetingInvitees, setNewMeetingInvitees] = useState('');
   const [newMeetingPassword, setNewMeetingPassword] = useState('');
   const [newMeetingWaitingRoom, setNewMeetingWaitingRoom] = useState(false);
   const [newMeetingMuteOnEntry, setNewMeetingMuteOnEntry] = useState(false);
@@ -364,6 +367,29 @@ export default function App() {
     setActiveCall(null);
   };
 
+  const openMeetingModal = (defaultType: MeetingType) => {
+    setModalError(null);
+    setNewMeetingType(defaultType);
+    if (defaultType !== 'instant' && !newMeetingStart) {
+      const d = new Date(Date.now() + 30 * 60 * 1000);
+      const local = new Date(d.getTime() - d.getTimezoneOffset() * 60000)
+        .toISOString()
+        .slice(0, 16);
+      setNewMeetingStart(local);
+    }
+    setNewMeetingOpen(true);
+  };
+
+  const handleCancelMeeting = async (m: Meeting) => {
+    try {
+      const updated = await meetingsApi.cancel(m.id);
+      setMeetings((prev) => prev.map((item) => (item.id === m.id ? updated : item)));
+      setGlobalInfo(`Cancelled meeting "${m.title}".`);
+    } catch (err) {
+      setGlobalError(err instanceof ApiError ? err.message : 'Unable to cancel meeting.');
+    }
+  };
+
   const handleCreateMeeting = async (e: React.FormEvent) => {
     e.preventDefault();
     setGlobalError(null);
@@ -375,13 +401,21 @@ export default function App() {
         workspaces.find((w) => w.role !== 'guest');
       const wsId = eligibleWs?.workspace.id;
       const startIso = newMeetingStart ? new Date(newMeetingStart).toISOString() : undefined;
+      const endIso = newMeetingEnd ? new Date(newMeetingEnd).toISOString() : undefined;
+      const inviteeList = newMeetingInvitees
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
       const created = await meetingsApi.create({
         workspace_id: wsId,
         title: newMeetingTitle.trim() || 'Studio Sync',
+        description: newMeetingDescription.trim() || undefined,
         meeting_type: newMeetingType,
         scheduled_start_at: startIso,
+        scheduled_end_at: endIso,
         timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
         rrule: newMeetingType === 'recurring' ? newMeetingRrule || 'FREQ=WEEKLY;COUNT=5' : undefined,
+        invitee_emails: inviteeList.length > 0 ? inviteeList : undefined,
         password: newMeetingPassword.trim() || undefined,
         waiting_room_enabled: newMeetingWaitingRoom,
         mute_on_entry: newMeetingMuteOnEntry,
@@ -390,10 +424,13 @@ export default function App() {
       const chosenType = newMeetingType;
       setMeetings((prev) => [created, ...prev]);
       setNewMeetingTitle('');
+      setNewMeetingDescription('');
       setNewMeetingType('instant');
       setNewMeetingPassword('');
       setNewMeetingStart('');
+      setNewMeetingEnd('');
       setNewMeetingRrule('');
+      setNewMeetingInvitees('');
       setShowMeetingOptions(false);
       setNewMeetingOpen(false);
       if (chosenType === 'instant') {
@@ -669,7 +706,8 @@ export default function App() {
             void loadStudioData(user);
           }}
           onOpenSearch={() => setSearchOpen(true)}
-          onNewMeeting={() => setNewMeetingOpen(true)}
+          onNewMeeting={() => openMeetingModal('instant')}
+          onScheduleMeeting={() => openMeetingModal('scheduled')}
           onNewGroup={() => setNewGroupOpen(true)}
           onOpenSettings={() => setSettingsOpen(true)}
         />
@@ -683,10 +721,12 @@ export default function App() {
           onOpenChat={(pId, cId) => void handleOpenChat(pId, cId)}
           onStartDirectCall={(person, callType) => void handleStartDirectCall(person, callType)}
           onOpenSearch={() => setSearchOpen(true)}
-          onNewMeeting={() => setNewMeetingOpen(true)}
+          onNewMeeting={() => openMeetingModal('instant')}
+          onScheduleMeeting={() => openMeetingModal('scheduled')}
           onNewGroup={() => setNewGroupOpen(true)}
           onJoinByCode={(code) => void handleJoinByCode(code)}
           onJoinMeeting={(id) => void handleJoinMeeting(id)}
+          onCancelMeeting={(m) => void handleCancelMeeting(m)}
           onDownloadIcs={(m) => void handleDownloadIcs(m)}
           onSyncCalendar={(m) => void handleSyncCalendar(m)}
           onOpenSettings={() => setSettingsOpen(true)}
@@ -789,6 +829,7 @@ export default function App() {
                     Start Time
                     <input
                       type="datetime-local"
+                      required
                       value={newMeetingStart}
                       onChange={(e) => setNewMeetingStart(e.target.value)}
                       style={modalInputStyle}
@@ -796,6 +837,42 @@ export default function App() {
                   </label>
                 )}
               </div>
+
+              {newMeetingType !== 'instant' && (
+                <>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                    <label style={{ display: 'grid', gap: 4, fontSize: 12.5, fontWeight: 500 }}>
+                      End Time (optional)
+                      <input
+                        type="datetime-local"
+                        value={newMeetingEnd}
+                        onChange={(e) => setNewMeetingEnd(e.target.value)}
+                        style={modalInputStyle}
+                      />
+                    </label>
+                    <label style={{ display: 'grid', gap: 4, fontSize: 12.5, fontWeight: 500 }}>
+                      Invitee Emails
+                      <input
+                        type="text"
+                        value={newMeetingInvitees}
+                        onChange={(e) => setNewMeetingInvitees(e.target.value)}
+                        placeholder="a@co.com, b@co.com"
+                        style={modalInputStyle}
+                      />
+                    </label>
+                  </div>
+                  <label style={{ display: 'grid', gap: 4, fontSize: 12.5, fontWeight: 500 }}>
+                    Description (optional)
+                    <input
+                      type="text"
+                      value={newMeetingDescription}
+                      onChange={(e) => setNewMeetingDescription(e.target.value)}
+                      placeholder="Agenda or notes"
+                      style={modalInputStyle}
+                    />
+                  </label>
+                </>
+              )}
 
               {newMeetingType === 'recurring' && (
                 <label style={{ display: 'grid', gap: 4, fontSize: 12.5, fontWeight: 500 }}>

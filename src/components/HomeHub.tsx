@@ -26,9 +26,11 @@ interface HomeHubProps {
   onStartDirectCall: (person: UserProfile, callType: 'audio' | 'video') => void;
   onOpenSearch: () => void;
   onNewMeeting: () => void;
+  onScheduleMeeting: () => void;
   onNewGroup: () => void;
   onJoinByCode: (code: string) => void;
   onJoinMeeting: (meetingId: string) => void;
+  onCancelMeeting: (meeting: Meeting) => void;
   onDownloadIcs: (meeting: Meeting) => void;
   onSyncCalendar: (meeting: Meeting) => void;
   onOpenSettings: () => void;
@@ -52,9 +54,11 @@ export const HomeHub: React.FC<HomeHubProps> = ({
   onStartDirectCall,
   onOpenSearch,
   onNewMeeting,
+  onScheduleMeeting,
   onNewGroup,
   onJoinByCode,
   onJoinMeeting,
+  onCancelMeeting,
   onDownloadIcs,
   onSyncCalendar,
   onOpenSettings,
@@ -198,6 +202,11 @@ export const HomeHub: React.FC<HomeHubProps> = ({
               }}
             />
             New Meeting
+          </button>
+
+          <button type="button" className="pill-btn" onClick={onScheduleMeeting}>
+            <Calendar size={14} />
+            Schedule
           </button>
 
           <button type="button" className="pill-btn" onClick={onNewGroup}>
@@ -608,6 +617,16 @@ export const HomeHub: React.FC<HomeHubProps> = ({
                   >
                     <Calendar size={13} />
                   </button>
+                  {m.host_id === currentUser.id && m.status === 'scheduled' && (
+                    <button
+                      type="button"
+                      className="pill-btn"
+                      style={{ padding: '5px 10px', fontSize: 11.5, color: 'var(--danger)' }}
+                      onClick={() => onCancelMeeting(m)}
+                    >
+                      Cancel
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="pill-btn pill-btn-primary"

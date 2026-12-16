@@ -1854,6 +1854,74 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
                     </div>
                   )}
 
+                  {waitingParticipants.length > 0 && (
+                    <div
+                      style={{
+                        padding: '10px 14px',
+                        borderBottom: '1px solid rgba(255,255,255,0.08)',
+                        display: 'grid',
+                        gap: 6,
+                        background: 'rgba(74, 222, 128, 0.08)',
+                      }}
+                    >
+                      <div style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--speaker-ring)' }}>
+                        Waiting to Join ({waitingParticipants.length})
+                      </div>
+                      {waitingParticipants.map((wp) => {
+                        const wpLabel = wp.display_name || wp.guest_name || 'Guest';
+                        const targetId = wp.user_id || wp.id;
+                        return (
+                          <div
+                            key={wp.id}
+                            style={{
+                              display: 'flex',
+                              justifyContent: 'space-between',
+                              alignItems: 'center',
+                              gap: 8,
+                              fontSize: 12,
+                            }}
+                          >
+                            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                              {wpLabel} ({wp.user_id ? 'User' : 'Guest'})
+                            </span>
+                            <div style={{ display: 'flex', gap: 4 }}>
+                              <button
+                                type="button"
+                                className="pill-btn pill-btn-primary"
+                                style={{ padding: '3px 9px', fontSize: 11 }}
+                                onClick={() =>
+                                  void meetingsApi
+                                    .admit(meeting.id, targetId)
+                                    .then(() => loadParticipantsAndRequests())
+                                    .catch((err) =>
+                                      setError(err instanceof ApiError ? err.message : 'Admit failed.')
+                                    )
+                                }
+                              >
+                                Admit
+                              </button>
+                              <button
+                                type="button"
+                                className="pill-btn"
+                                style={{ ...modBtnStyle, padding: '3px 9px', fontSize: 11, flex: 0 }}
+                                onClick={() =>
+                                  void meetingsApi
+                                    .reject(meeting.id, targetId)
+                                    .then(() => loadParticipantsAndRequests())
+                                    .catch((err) =>
+                                      setError(err instanceof ApiError ? err.message : 'Decline failed.')
+                                    )
+                                }
+                              >
+                                Decline
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
                   {isHostOrMod && pendingSpeaking.length > 0 && (
                     <div style={{ padding: '8px 14px', borderBottom: '1px solid rgba(255,255,255,0.08)', display: 'grid', gap: 6 }}>
                       <div style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--speaker-ring)' }}>
@@ -1924,6 +1992,7 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
                             <div style={{ display: 'flex', gap: 4 }}>
                               <button
                                 type="button"
+                                className="pill-btn pill-btn-primary"
                                 onClick={() =>
                                   void meetingsApi
                                     .admit(meeting.id, bp.user_id || bp.id)
@@ -1933,13 +2002,13 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
                                     )
                                 }
                                 aria-label={`Admit ${label}`}
-                                title={`Admit ${label}`}
-                                style={{ ...tinySquareBtn, background: 'var(--accent-green)' }}
+                                style={{ padding: '3px 9px', fontSize: 11 }}
                               >
-                                <Check size={14} />
+                                Admit
                               </button>
                               <button
                                 type="button"
+                                className="pill-btn"
                                 onClick={() =>
                                   void meetingsApi
                                     .reject(meeting.id, bp.user_id || bp.id)
@@ -1949,60 +2018,68 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
                                     )
                                 }
                                 aria-label={`Reject ${label}`}
-                                title={`Decline ${label}`}
-                                style={{ ...tinySquareBtn, background: 'var(--danger)' }}
+                                style={{
+                                  padding: '3px 8px',
+                                  fontSize: 11,
+                                  background: 'rgba(239, 68, 68, 0.25)',
+                                  color: '#FCA5A5',
+                                  borderColor: 'rgba(239, 68, 68, 0.45)',
+                                }}
                               >
-                                <X size={14} />
+                                Decline
                               </button>
                             </div>
                           )}
 
                           {isHostOrMod &&
                             bp.waiting_status === 'admitted' &&
-                            bp.user_id &&
                             bp.user_id !== currentUser?.id && (
                               <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
-                                <button
-                                  type="button"
-                                  title={bp.is_server_muted ? 'Unmute participant' : 'Mute participant'}
-                                  onClick={() =>
-                                    void meetingsApi
-                                      .muteParticipant(meeting.id, bp.user_id!, !bp.is_server_muted)
-                                      .then(() => loadParticipantsAndRequests())
-                                  }
-                                  style={{
-                                    ...tinySquareBtn,
-                                    background: bp.is_server_muted
-                                      ? '#B91C1C'
-                                      : 'rgba(255,255,255,0.12)',
-                                  }}
-                                  aria-label={`Toggle mute for ${label}`}
-                                >
-                                  {bp.is_server_muted ? <MicOff size={12} /> : <Mic size={12} />}
-                                </button>
-                                <select
-                                  value={bp.role}
-                                  onChange={(e) =>
-                                    void meetingsApi
-                                      .updateParticipantRole(
-                                        meeting.id,
-                                        bp.user_id!,
-                                        e.target.value as MeetingRole
-                                      )
-                                      .then(() => loadParticipantsAndRequests())
-                                  }
-                                  style={{
-                                    fontSize: 10.5,
-                                    padding: '3px 4px',
-                                    borderRadius: 6,
-                                    background: 'rgba(255,255,255,0.1)',
-                                    color: '#fff',
-                                    border: '1px solid rgba(255,255,255,0.14)',
-                                  }}
-                                >
-                                  <option value="participant">participant</option>
-                                  <option value="cohost">cohost</option>
-                                </select>
+                                {bp.user_id && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      title={bp.is_server_muted ? 'Unmute participant' : 'Mute participant'}
+                                      onClick={() =>
+                                        void meetingsApi
+                                          .muteParticipant(meeting.id, bp.user_id!, !bp.is_server_muted)
+                                          .then(() => loadParticipantsAndRequests())
+                                      }
+                                      style={{
+                                        ...tinySquareBtn,
+                                        background: bp.is_server_muted
+                                          ? '#B91C1C'
+                                          : 'rgba(255,255,255,0.12)',
+                                      }}
+                                      aria-label={`Toggle mute for ${label}`}
+                                    >
+                                      {bp.is_server_muted ? <MicOff size={12} /> : <Mic size={12} />}
+                                    </button>
+                                    <select
+                                      value={bp.role}
+                                      onChange={(e) =>
+                                        void meetingsApi
+                                          .updateParticipantRole(
+                                            meeting.id,
+                                            bp.user_id!,
+                                            e.target.value as MeetingRole
+                                          )
+                                          .then(() => loadParticipantsAndRequests())
+                                      }
+                                      style={{
+                                        fontSize: 10.5,
+                                        padding: '3px 4px',
+                                        borderRadius: 6,
+                                        background: 'rgba(255,255,255,0.1)',
+                                        color: '#fff',
+                                        border: '1px solid rgba(255,255,255,0.14)',
+                                      }}
+                                    >
+                                      <option value="participant">participant</option>
+                                      <option value="cohost">cohost</option>
+                                    </select>
+                                  </>
+                                )}
                                 <button
                                   type="button"
                                   title="Remove from meeting"

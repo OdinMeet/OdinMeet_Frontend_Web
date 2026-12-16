@@ -57,6 +57,7 @@ interface ChatViewProps {
   onBack: () => void;
   onOpenSearch: () => void;
   onNewMeeting: () => void;
+  onScheduleMeeting: () => void;
   onNewGroup: () => void;
   onOpenSettings: () => void;
 }
@@ -128,6 +129,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
   onBack,
   onOpenSearch,
   onNewMeeting,
+  onScheduleMeeting,
   onNewGroup,
   onOpenSettings,
 }) => {
@@ -621,6 +623,9 @@ export const ChatView: React.FC<ChatViewProps> = ({
           </button>
           <button type="button" className="pill-btn" onClick={onNewMeeting}>
             New Meeting
+          </button>
+          <button type="button" className="pill-btn" onClick={onScheduleMeeting}>
+            Schedule
           </button>
           <button type="button" className="pill-btn" onClick={onNewGroup}>
             New Group
