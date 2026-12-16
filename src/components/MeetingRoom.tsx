@@ -571,7 +571,9 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
           type === 'speaking_request_created' ||
           type === 'speaking_request_decided' ||
           type === 'participant_joined' ||
-          type === 'participant_left'
+          type === 'participant_left' ||
+          type === 'waiting_room_knock' ||
+          type === 'waiting_room_decision'
         ) {
           void meetingsApi.participants(meeting.id).then(setBackendParticipants).catch(() => {});
           void meetingsApi.listSpeakingRequests(meeting.id).then(setSpeakingRequests).catch(() => {});
@@ -615,11 +617,11 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
   }, [meeting.id]);
 
   useEffect(() => {
-    if (drawer !== 'participants' && drawer !== 'breakouts') return;
+    if (waitingStatus !== 'admitted') return;
     loadParticipantsAndRequests();
     const id = window.setInterval(loadParticipantsAndRequests, 6000);
     return () => window.clearInterval(id);
-  }, [drawer, loadParticipantsAndRequests]);
+  }, [waitingStatus, loadParticipantsAndRequests]);
 
   // Browser Web Speech API live captions toggle
   const toggleLiveSpeech = () => {
@@ -911,6 +913,7 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
   const gridCols =
     participants.length <= 1 ? '1fr' : participants.length <= 4 ? 'repeat(2, 1fr)' : 'repeat(3, 1fr)';
   const pendingSpeaking = speakingRequests.filter((r) => r.status === 'pending');
+  const waitingParticipants = backendParticipants.filter((p) => p.waiting_status === 'waiting');
 
   if (waitingStatus === 'waiting') {
     return (
@@ -1160,6 +1163,84 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
                   >
                     <X size={14} />
                   </button>
+                </div>
+              </div>
+            )}
+
+            {/* Live Waiting Room Knock Bar (Admit / Decline guests & external users directly) */}
+            {waitingParticipants.length > 0 && (
+              <div
+                role="status"
+                style={{
+                  display: 'flex',
+                  flexWrap: 'wrap',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 10,
+                  padding: '10px 14px',
+                  borderRadius: 12,
+                  background: 'rgba(255, 255, 255, 0.1)',
+                  border: '1px solid rgba(74, 222, 128, 0.45)',
+                  color: '#ffffff',
+                  fontSize: 13,
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <Users size={15} style={{ color: 'var(--speaker-ring)' }} />
+                  <span>
+                    <strong>
+                      {waitingParticipants
+                        .map((wp) => wp.display_name || wp.guest_name || 'Guest')
+                        .join(', ')}
+                    </strong>{' '}
+                    {waitingParticipants.length === 1 ? 'is' : 'are'} waiting to join
+                  </span>
+                </div>
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                  {waitingParticipants.map((wp) => {
+                    const targetId = wp.user_id || wp.id;
+                    const wpLabel = wp.display_name || wp.guest_name || 'Guest';
+                    return (
+                      <div key={wp.id} style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                        <button
+                          type="button"
+                          className="pill-btn pill-btn-primary"
+                          style={{ fontSize: 12, padding: '4px 10px' }}
+                          onClick={() =>
+                            void meetingsApi
+                              .admit(meeting.id, targetId)
+                              .then(() => loadParticipantsAndRequests())
+                              .catch((err) =>
+                                setError(err instanceof ApiError ? err.message : 'Unable to admit guest.')
+                              )
+                          }
+                        >
+                          <Check size={13} /> Admit {waitingParticipants.length > 1 ? wpLabel : ''}
+                        </button>
+                        <button
+                          type="button"
+                          className="pill-btn"
+                          style={{
+                            fontSize: 12,
+                            padding: '4px 10px',
+                            background: 'rgba(239, 68, 68, 0.25)',
+                            color: '#FCA5A5',
+                            borderColor: 'rgba(239, 68, 68, 0.45)',
+                          }}
+                          onClick={() =>
+                            void meetingsApi
+                              .reject(meeting.id, targetId)
+                              .then(() => loadParticipantsAndRequests())
+                              .catch((err) =>
+                                setError(err instanceof ApiError ? err.message : 'Unable to decline guest.')
+                              )
+                          }
+                        >
+                          <X size={13} /> Decline
+                        </button>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             )}
@@ -1839,16 +1920,20 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
                             </div>
                           </div>
 
-                          {isHostOrMod && bp.waiting_status === 'waiting' && bp.user_id && (
+                          {bp.waiting_status === 'waiting' && (isHostOrMod || waitingStatus === 'admitted') && (
                             <div style={{ display: 'flex', gap: 4 }}>
                               <button
                                 type="button"
                                 onClick={() =>
                                   void meetingsApi
-                                    .admit(meeting.id, bp.user_id!)
+                                    .admit(meeting.id, bp.user_id || bp.id)
                                     .then(() => loadParticipantsAndRequests())
+                                    .catch((err) =>
+                                      setError(err instanceof ApiError ? err.message : 'Admit failed.')
+                                    )
                                 }
                                 aria-label={`Admit ${label}`}
+                                title={`Admit ${label}`}
                                 style={{ ...tinySquareBtn, background: 'var(--accent-green)' }}
                               >
                                 <Check size={14} />
@@ -1857,10 +1942,14 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
                                 type="button"
                                 onClick={() =>
                                   void meetingsApi
-                                    .reject(meeting.id, bp.user_id!)
+                                    .reject(meeting.id, bp.user_id || bp.id)
                                     .then(() => loadParticipantsAndRequests())
+                                    .catch((err) =>
+                                      setError(err instanceof ApiError ? err.message : 'Reject failed.')
+                                    )
                                 }
                                 aria-label={`Reject ${label}`}
+                                title={`Decline ${label}`}
                                 style={{ ...tinySquareBtn, background: 'var(--danger)' }}
                               >
                                 <X size={14} />
