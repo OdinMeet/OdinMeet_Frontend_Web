@@ -225,6 +225,7 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
 }) => {
   const [meeting, setMeeting] = useState(joinData.meeting);
   const [waitingStatus, setWaitingStatus] = useState(joinData.waiting_status);
+  const [permissions, setPermissions] = useState(joinData.permissions);
   const [drawer, setDrawer] = useState<DrawerTab | null>('chat');
   const [elapsedSec, setElapsedSec] = useState(0);
   const [error, setError] = useState<string | null>(null);
@@ -349,6 +350,10 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
       .on(RoomEvent.ParticipantDisconnected, syncParticipants)
       .on(RoomEvent.TrackSubscribed, handleTrackSubscribed)
       .on(RoomEvent.TrackUnsubscribed, handleTrackUnsubscribed)
+      .on(RoomEvent.LocalTrackPublished, syncParticipants)
+      .on(RoomEvent.LocalTrackUnpublished, syncParticipants)
+      .on(RoomEvent.TrackMuted, syncParticipants)
+      .on(RoomEvent.TrackUnmuted, syncParticipants)
       .on(RoomEvent.ActiveSpeakersChanged, (speakers) => {
         setActiveSpeakerIds(new Set(speakers.map((s) => s.identity)));
       })
@@ -386,7 +391,7 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
         syncParticipants();
 
         const lp: LocalParticipant = room.localParticipant;
-        if (joinData.permissions?.can_publish !== false) {
+        if (permissions?.can_publish !== false) {
           await lp.setMicrophoneEnabled(true).catch((e) => {
             setMicEnabled(false);
             setError(`Microphone permission error: ${(e as Error).message}`);
@@ -420,7 +425,38 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
       void room.disconnect();
       roomRef.current = null;
     };
-  }, [activeRoomTarget, initialMode, joinData.permissions, waitingStatus]);
+  }, [activeRoomTarget, initialMode, permissions?.can_publish, waitingStatus]);
+
+  // Poll / refresh join response while in Waiting Room so admission yields a live LiveKit token
+  const refreshAdmission = useCallback(async () => {
+    try {
+      const res = await meetingsApi.join(meeting.id, {
+        guest_token: joinData.guest_token,
+      });
+      setMeeting(res.meeting);
+      setPermissions(res.permissions);
+      setWaitingStatus(res.waiting_status);
+      if (res.admitted && res.livekit_token) {
+        setActiveRoomTarget({
+          url: res.livekit_url || LIVEKIT_URL,
+          token: res.livekit_token,
+          breakout: null,
+        });
+      }
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 403) {
+        setWaitingStatus('rejected');
+      }
+    }
+  }, [meeting.id, joinData.guest_token]);
+
+  useEffect(() => {
+    if (waitingStatus !== 'waiting') return;
+    const id = window.setInterval(() => {
+      void refreshAdmission();
+    }, 3000);
+    return () => window.clearInterval(id);
+  }, [waitingStatus, refreshAdmission]);
 
   // Fetch initial shared media & meeting conversation when admitted
   useEffect(() => {
@@ -524,7 +560,11 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
         } else if (type === 'meeting_ended') {
           setNotice('This meeting has been ended by the host.');
         } else if (type === 'participant_admitted' && data.user_id === currentUser?.id) {
-          setWaitingStatus('admitted');
+          void refreshAdmission();
+        } else if (type === 'waiting_room_decision' && data.decision === 'admitted') {
+          void refreshAdmission();
+        } else if (type === 'waiting_room_decision' && data.decision === 'rejected' && data.user_id === currentUser?.id) {
+          setWaitingStatus('rejected');
         } else if (type === 'participant_rejected' && data.user_id === currentUser?.id) {
           setWaitingStatus('rejected');
         } else if (
@@ -893,6 +933,33 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
           </p>
           <button type="button" className="pill-btn" onClick={onLeave}>
             Leave Waiting Room
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (waitingStatus === 'rejected') {
+    return (
+      <div className="studio-bg" style={{ minHeight: '100vh', display: 'grid', placeItems: 'center', padding: 24 }}>
+        <div
+          style={{
+            maxWidth: 420,
+            width: '100%',
+            background: '#ffffff',
+            borderRadius: 20,
+            border: '1px solid var(--border-subtle)',
+            boxShadow: 'var(--shadow-card)',
+            padding: 28,
+            textAlign: 'center',
+          }}
+        >
+          <h1 style={{ margin: '0 0 8px', fontSize: 20 }}>Entry Declined</h1>
+          <p style={{ margin: '0 0 20px', fontSize: 14, color: 'var(--text-secondary)' }}>
+            The host did not admit you to <strong>{meeting.title}</strong>.
+          </p>
+          <button type="button" className="pill-btn" onClick={onLeave}>
+            Return to Studio
           </button>
         </div>
       </div>

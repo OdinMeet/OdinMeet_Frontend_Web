@@ -408,7 +408,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   };
 
   return (
-    <dialog open className="studio-dialog" onClose={onClose}>
+    <dialog
+      open
+      className="studio-dialog"
+      style={{ border: 'none', padding: 0, margin: 0, background: 'transparent' }}
+      onClose={onClose}
+    >
       <div
         style={{
           position: 'fixed',

@@ -75,6 +75,8 @@ export default function App() {
   const [newMeetingMuteOnEntry, setNewMeetingMuteOnEntry] = useState(false);
   const [newMeetingAllowGuest, setNewMeetingAllowGuest] = useState(true);
   const [showMeetingOptions, setShowMeetingOptions] = useState(false);
+  const [creatingMeeting, setCreatingMeeting] = useState(false);
+  const [modalError, setModalError] = useState<string | null>(null);
 
   const [newGroupTitle, setNewGroupTitle] = useState('');
   const [selectedGroupMemberIds, setSelectedGroupMemberIds] = useState<string[]>([]);
@@ -101,7 +103,8 @@ export default function App() {
     ]);
 
     setWorkspaces(wsList);
-    setActiveWorkspaceId((prev) => prev || wsList[0]?.workspace.id || null);
+    const defaultWs = wsList.find((w) => w.role !== 'guest') || wsList[0];
+    setActiveWorkspaceId((prev) => prev || defaultWs?.workspace.id || null);
 
     const userMap = new Map<string, UserProfile>();
     userMap.set(me.id, me);
@@ -364,8 +367,13 @@ export default function App() {
   const handleCreateMeeting = async (e: React.FormEvent) => {
     e.preventDefault();
     setGlobalError(null);
+    setModalError(null);
+    setCreatingMeeting(true);
     try {
-      const wsId = activeWorkspaceId || workspaces[0]?.workspace.id;
+      const eligibleWs =
+        workspaces.find((w) => w.workspace.id === activeWorkspaceId && w.role !== 'guest') ||
+        workspaces.find((w) => w.role !== 'guest');
+      const wsId = eligibleWs?.workspace.id;
       const startIso = newMeetingStart ? new Date(newMeetingStart).toISOString() : undefined;
       const created = await meetingsApi.create({
         workspace_id: wsId,
@@ -379,20 +387,26 @@ export default function App() {
         mute_on_entry: newMeetingMuteOnEntry,
         allow_guest_join: newMeetingAllowGuest,
       });
+      const chosenType = newMeetingType;
       setMeetings((prev) => [created, ...prev]);
       setNewMeetingTitle('');
+      setNewMeetingType('instant');
       setNewMeetingPassword('');
       setNewMeetingStart('');
       setNewMeetingRrule('');
       setShowMeetingOptions(false);
       setNewMeetingOpen(false);
-      if (newMeetingType === 'instant') {
+      if (chosenType === 'instant') {
         await handleJoinMeeting(created.id, 'video');
       } else {
         setGlobalInfo(`Scheduled "${created.title}" (Code: ${created.join_code}).`);
       }
     } catch (err) {
-      setGlobalError(err instanceof ApiError ? err.message : 'Failed to create meeting.');
+      const msg = err instanceof ApiError ? err.message : 'Failed to create meeting.';
+      setModalError(msg);
+      setGlobalError(msg);
+    } finally {
+      setCreatingMeeting(false);
     }
   };
 
@@ -716,7 +730,15 @@ export default function App() {
 
       {/* New Meeting Modal */}
       {newMeetingOpen && (
-        <dialog open className="studio-dialog" onClose={() => setNewMeetingOpen(false)}>
+        <dialog
+          open
+          className="studio-dialog"
+          style={{ border: 'none', padding: 0, margin: 0, background: 'transparent' }}
+          onClose={() => {
+            setNewMeetingOpen(false);
+            setModalError(null);
+          }}
+        >
           <div style={modalOverlayStyle}>
             <form onSubmit={handleCreateMeeting} style={modalCardStyle}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -724,11 +746,19 @@ export default function App() {
                 <button
                   type="button"
                   className="icon-circle-btn"
-                  onClick={() => setNewMeetingOpen(false)}
+                  onClick={() => {
+                    setNewMeetingOpen(false);
+                    setModalError(null);
+                  }}
                 >
                   <X size={15} />
                 </button>
               </div>
+              {modalError && (
+                <div className="error-banner" role="alert">
+                  <span>{modalError}</span>
+                </div>
+              )}
               <label style={{ display: 'grid', gap: 6, fontSize: 13, fontWeight: 500 }}>
                 Meeting Title
                 <input
@@ -828,11 +858,22 @@ export default function App() {
               )}
 
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-                <button type="button" className="pill-btn" onClick={() => setNewMeetingOpen(false)}>
+                <button
+                  type="button"
+                  className="pill-btn"
+                  onClick={() => {
+                    setNewMeetingOpen(false);
+                    setModalError(null);
+                  }}
+                >
                   Cancel
                 </button>
-                <button type="submit" className="pill-btn pill-btn-primary">
-                  {newMeetingType === 'instant' ? 'Start & Join' : 'Schedule Meeting'}
+                <button type="submit" disabled={creatingMeeting} className="pill-btn pill-btn-primary">
+                  {creatingMeeting
+                    ? 'Starting…'
+                    : newMeetingType === 'instant'
+                      ? 'Start & Join'
+                      : 'Schedule Meeting'}
                 </button>
               </div>
             </form>
@@ -842,7 +883,12 @@ export default function App() {
 
       {/* New Group Modal */}
       {newGroupOpen && (
-        <dialog open className="studio-dialog" onClose={() => setNewGroupOpen(false)}>
+        <dialog
+          open
+          className="studio-dialog"
+          style={{ border: 'none', padding: 0, margin: 0, background: 'transparent' }}
+          onClose={() => setNewGroupOpen(false)}
+        >
           <div style={modalOverlayStyle}>
             <form onSubmit={handleCreateGroup} style={modalCardStyle}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
