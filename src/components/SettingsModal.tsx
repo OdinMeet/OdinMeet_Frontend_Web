@@ -1092,6 +1092,25 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             >
                               {u.status === 'suspended' ? 'Reactivate' : 'Suspend'}
                             </button>
+                            <button
+                              type="button"
+                              className="pill-btn"
+                              style={{ fontSize: 11, padding: '3px 8px', color: 'var(--danger)' }}
+                              onClick={() => {
+                                if (!window.confirm(`Delete user ${u.display_name} (${u.email})?`)) return;
+                                void adminApi
+                                  .deleteUser(u.id)
+                                  .then((ack) => {
+                                    setStatusMsg(ack.message);
+                                    void loadTabDetails();
+                                  })
+                                  .catch((err) =>
+                                    setErrorMsg(err instanceof ApiError ? err.message : 'Delete failed.')
+                                  );
+                              }}
+                            >
+                              Delete
+                            </button>
                           </div>
                         )}
                       </div>

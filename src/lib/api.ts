@@ -1237,6 +1237,11 @@ export const adminApi = {
       body: JSON.stringify(payload),
     });
   },
+  deleteUser(userId: string): Promise<AdminActionAck> {
+    return apiFetch<AdminActionAck>(`/api/v1/admin/users/${encodeURIComponent(userId)}`, {
+      method: 'DELETE',
+    });
+  },
   forceLogoutUser(userId: string): Promise<AdminActionAck> {
     return apiFetch<AdminActionAck>(
       `/api/v1/admin/users/${encodeURIComponent(userId)}/force-logout`,
