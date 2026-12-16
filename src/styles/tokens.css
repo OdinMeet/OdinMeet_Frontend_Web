@@ -1,25 +1,25 @@
 :root {
-  --bg-canvas: #F7FAF6;
+  --bg-canvas: #F9F9FC;
   --bg-surface: #FFFFFF;
-  --bg-sage-soft: #EEF3EC;
-  --bg-sage-header: #F2F6F0;
-  --bg-dark-canvas: #111512;
-  --bg-dark-tile: #1A201C;
+  --bg-sage-soft: #F3F3F6;
+  --bg-sage-header: #EEEEF0;
+  --bg-dark-canvas: #0C0E10;
+  --bg-dark-tile: #1A1C1E;
 
-  --accent-green: #065F2A;
-  --accent-green-hover: #054D22;
-  --accent-green-light: #E6F2EA;
-  --online-dot: #16A34A;
-  --speaker-ring: #4ADE80;
-  --danger: #C81E1E;
-  --danger-hover: #A61717;
+  --accent-green: #755B09;
+  --accent-green-hover: #5E4806;
+  --accent-green-light: #F5E1B5;
+  --online-dot: #15803D;
+  --speaker-ring: #D1B05A;
+  --danger: #BA1A1A;
+  --danger-hover: #93000A;
 
-  --text-primary: #111814;
-  --text-secondary: #5A675E;
-  --text-muted: #7C8A80;
+  --text-primary: #1A1C1E;
+  --text-secondary: #4D4638;
+  --text-muted: #7E7666;
 
-  --border-subtle: #DCE5DA;
-  --border-strong: #C8D6C5;
+  --border-subtle: #D0C5B2;
+  --border-strong: #D1B05A;
 
   --shadow-card: 0 10px 30px -10px rgba(17, 24, 20, 0.08), 0 2px 8px -2px rgba(17, 24, 20, 0.04);
   --shadow-pill: 0 4px 14px rgba(17, 24, 20, 0.08);

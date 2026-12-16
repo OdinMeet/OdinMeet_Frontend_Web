@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { ArrowRight, KeyRound, MailCheck, ShieldCheck, UserPlus, Video } from 'lucide-react';
+import { ArrowRight, KeyRound, MailCheck, ShieldCheck, UserPlus } from 'lucide-react';
 import { ApiError, authApi, meetingsApi } from '../lib/api';
 import type { JoinMeetingResponse, UserProfile } from '../types/api';
 
@@ -29,6 +29,21 @@ export const AuthView: React.FC<AuthViewProps> = ({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
+  const [darkMode, setDarkMode] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return window.localStorage.getItem('odinmeet_theme') === 'dark';
+  });
+
+  useEffect(() => {
+    const root = document.documentElement;
+    if (darkMode) {
+      root.classList.add('dark');
+      window.localStorage.setItem('odinmeet_theme', 'dark');
+    } else {
+      root.classList.remove('dark');
+      window.localStorage.setItem('odinmeet_theme', 'light');
+    }
+  }, [darkMode]);
 
   useEffect(() => {
     authApi
@@ -161,58 +176,68 @@ export const AuthView: React.FC<AuthViewProps> = ({
     <div
       className="studio-bg"
       style={{
-        minHeight: '100vh',
+        minHeight: '100dvh',
         display: 'grid',
         placeItems: 'center',
-        padding: 20,
+        padding: 12,
       }}
     >
       <div
         style={{
           width: '100%',
-          maxWidth: 420,
-          background: 'rgba(255, 255, 255, 0.94)',
-          backdropFilter: 'blur(14px)',
+          maxWidth: 'min(430px, calc(100vw - 24px))',
+          boxSizing: 'border-box',
+          background: 'var(--km-surface-container-lowest, rgba(255, 255, 255, 0.96))',
+          color: 'var(--km-on-surface, #1A1C1E)',
+          backdropFilter: 'blur(16px)',
           borderRadius: 24,
-          border: '1px solid var(--border-subtle)',
-          boxShadow: 'var(--shadow-card)',
-          padding: 28,
+          border: '1px solid var(--odin-yellow, #D1B05A)',
+          boxShadow: 'var(--km-popover-shadow, var(--shadow-card))',
+          padding: '24px 22px',
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 18 }}>
-          <div
-            style={{
-              width: 36,
-              height: 36,
-              borderRadius: 12,
-              background: '#065F2A',
-              color: '#ffffff',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-            }}
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginBottom: 18 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+            <div className="km-brand-pill" style={{ padding: '6px 12px' }}>
+              <img src="/odinmeet-logo.png" alt="OdinMeet logo" style={{ height: 22 }} />
+            </div>
+            <div style={{ minWidth: 0 }}>
+              <div
+                className="km-font-headline"
+                style={{ fontSize: 15, fontWeight: 600, letterSpacing: '-0.015em', color: 'var(--km-on-surface, #1A1C1E)' }}
+              >
+                Studio Access
+              </div>
+              <div style={{ fontSize: 11.5, color: 'var(--km-on-surface-variant, #4D4638)' }}>
+                Kinetic Messaging &amp; Meetings
+              </div>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            aria-label="Toggle dark or light theme"
+            aria-pressed={darkMode}
+            className="km-theme-btn"
+            onClick={() => setDarkMode((d) => !d)}
           >
-            <Video size={18} />
-          </div>
-          <div>
-            <div style={{ fontSize: 16, fontWeight: 700, letterSpacing: '-0.02em' }}>
-              OdinMeet Studio
-            </div>
-            <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
-              Spatial Messaging & Studio Meetings
-            </div>
-          </div>
+            <span className="material-symbols-outlined" style={{ fontSize: 16 }} aria-hidden="true">
+              {darkMode ? 'light_mode' : 'dark_mode'}
+            </span>
+          </button>
         </div>
 
         {/* Mode Tabs */}
         <div
           style={{
             display: 'grid',
-            gridTemplateColumns: 'repeat(4, 1fr)',
-            background: 'var(--bg-sage-soft)',
+            gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
+            gap: 4,
+            background: 'var(--km-surface-container, #EEEEF0)',
+            border: '1px solid var(--km-outline-variant, #D0C5B2)',
             borderRadius: 9999,
             padding: 4,
-            marginBottom: 20,
+            marginBottom: 18,
           }}
         >
           {(
@@ -236,13 +261,17 @@ export const AuthView: React.FC<AuthViewProps> = ({
                 style={{
                   border: 'none',
                   borderRadius: 9999,
-                  padding: '7px 6px',
-                  fontSize: 12,
+                  padding: '7px 4px',
+                  fontSize: 11.5,
                   fontWeight: 600,
+                  whiteSpace: 'nowrap',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
                   cursor: 'pointer',
-                  background: active ? '#ffffff' : 'transparent',
-                  color: active ? 'var(--text-primary)' : 'var(--text-secondary)',
-                  boxShadow: active ? '0 1px 3px rgba(0,0,0,0.08)' : 'none',
+                  background: active ? 'var(--odin-yellow, #D1B05A)' : 'transparent',
+                  color: active ? 'var(--odin-ink, #0C181F)' : 'var(--km-on-surface-variant, #4D4638)',
+                  boxShadow: active ? '0 1px 4px rgba(12, 24, 31, 0.14)' : 'none',
+                  transition: 'background-color 150ms ease, color 150ms ease',
                 }}
               >
                 {label}
@@ -264,9 +293,9 @@ export const AuthView: React.FC<AuthViewProps> = ({
               marginBottom: 16,
               padding: '10px 12px',
               borderRadius: 12,
-              background: 'var(--accent-green-light)',
-              border: '1px solid var(--border-strong)',
-              color: 'var(--accent-green)',
+              background: '#F5E1B5',
+              border: '1px solid #D1B05A',
+              color: '#241A00',
               fontSize: 12.5,
               wordBreak: 'break-word',
             }}
@@ -507,10 +536,14 @@ export const AuthView: React.FC<AuthViewProps> = ({
 
 const inputStyle: React.CSSProperties = {
   width: '100%',
+  minWidth: 0,
+  maxWidth: '100%',
+  boxSizing: 'border-box',
   padding: '10px 12px',
   borderRadius: 12,
-  border: '1px solid var(--border-subtle)',
-  background: '#ffffff',
+  border: '1px solid var(--km-outline-variant, #D0C5B2)',
+  background: 'var(--km-surface-container-low, #F3F3F6)',
+  color: 'var(--km-on-surface, #1A1C1E)',
   fontSize: 13.5,
   outline: 'none',
 };
@@ -518,9 +551,9 @@ const inputStyle: React.CSSProperties = {
 const linkButtonStyle: React.CSSProperties = {
   background: 'none',
   border: 'none',
-  color: 'var(--accent-green)',
+  color: 'var(--km-primary, #755B09)',
   fontSize: 12,
-  fontWeight: 500,
+  fontWeight: 600,
   cursor: 'pointer',
   padding: 0,
 };

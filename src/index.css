@@ -4,9 +4,16 @@
 .studio-bg {
   min-height: 100%;
   background:
-    radial-gradient(circle at 15% 80%, rgba(216, 212, 238, 0.35) 0%, transparent 45%),
-    radial-gradient(circle at 85% 20%, rgba(212, 235, 218, 0.4) 0%, transparent 45%),
+    radial-gradient(circle at 15% 80%, rgba(209, 176, 90, 0.16) 0%, transparent 45%),
+    radial-gradient(circle at 85% 20%, rgba(245, 225, 181, 0.35) 0%, transparent 45%),
     var(--bg-canvas);
+}
+
+html.dark .studio-bg {
+  background:
+    radial-gradient(circle at 15% 80%, rgba(209, 176, 90, 0.12) 0%, transparent 45%),
+    radial-gradient(circle at 85% 20%, rgba(117, 91, 9, 0.14) 0%, transparent 45%),
+    var(--km-surface, #121416);
 }
 
 .avatar-circle {
@@ -62,15 +69,27 @@
   border-color: var(--border-strong);
 }
 
+html.dark .pill-btn:not(.pill-btn-primary) {
+  background: var(--km-surface-container-low, #1A1C1E);
+  color: var(--km-on-surface, #F5F2EA);
+  border-color: var(--km-outline-variant, #4D4638);
+}
+
+html.dark .pill-btn:not(.pill-btn-primary):hover {
+  background: var(--km-surface-container-high, #282A2C);
+  border-color: var(--odin-yellow, #D1B05A);
+}
+
 .pill-btn-primary {
-  background: var(--accent-green);
-  color: #ffffff;
-  border-color: var(--accent-green);
+  background: #D1B05A;
+  color: #0C181F;
+  border-color: #D1B05A;
+  font-weight: 600;
 }
 
 .pill-btn-primary:hover {
-  background: var(--accent-green-hover);
-  border-color: var(--accent-green-hover);
+  background: #C4A24B;
+  border-color: #C4A24B;
 }
 
 .icon-circle-btn {
@@ -90,6 +109,17 @@
 .icon-circle-btn:hover {
   background: var(--bg-sage-soft);
   border-color: var(--border-strong);
+}
+
+html.dark .icon-circle-btn {
+  background: var(--km-surface-container-low, #1A1C1E);
+  color: var(--km-on-surface, #F5F2EA);
+  border-color: var(--km-outline-variant, #4D4638);
+}
+
+html.dark .icon-circle-btn:hover {
+  background: var(--km-surface-container-high, #282A2C);
+  border-color: var(--odin-yellow, #D1B05A);
 }
 
 .icon-circle-btn:active {

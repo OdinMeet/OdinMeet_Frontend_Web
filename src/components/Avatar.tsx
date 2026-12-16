@@ -32,8 +32,8 @@ export const Avatar: React.FC<AvatarProps> = ({
         width: size,
         height: size,
         fontSize,
-        boxShadow: activeRing ? '0 0 0 2.5px #065F2A, 0 4px 12px rgba(6, 95, 42, 0.22)' : '0 2px 8px rgba(17, 24, 20, 0.08)',
-        borderColor: activeRing ? '#065F2A' : undefined,
+        boxShadow: activeRing ? '0 0 0 2.5px #D1B05A, 0 4px 12px rgba(209, 176, 90, 0.32)' : '0 2px 8px rgba(17, 24, 20, 0.08)',
+        borderColor: activeRing ? '#D1B05A' : undefined,
       }}
     >
       {avatarUrl ? (

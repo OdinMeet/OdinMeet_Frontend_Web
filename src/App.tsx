@@ -772,7 +772,7 @@ export default function App() {
         />
       )}
 
-      {/* New Meeting Modal */}
+      {/* New Meeting / Schedule Meeting Modal */}
       {newMeetingOpen && (
         <dialog
           open
@@ -785,11 +785,14 @@ export default function App() {
         >
           <div style={modalOverlayStyle}>
             <form onSubmit={handleCreateMeeting} style={modalCardStyle}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <h2 style={{ margin: 0, fontSize: 17 }}>New Studio Meeting</h2>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                <h2 className="km-font-headline" style={{ margin: 0, fontSize: 17 }}>
+                  {newMeetingType === 'instant' ? 'New Studio Meeting' : 'Schedule Studio Meeting'}
+                </h2>
                 <button
                   type="button"
                   className="icon-circle-btn"
+                  aria-label="Close modal"
                   onClick={() => {
                     setNewMeetingOpen(false);
                     setModalError(null);
@@ -803,7 +806,7 @@ export default function App() {
                   <span>{modalError}</span>
                 </div>
               )}
-              <label style={{ display: 'grid', gap: 6, fontSize: 13, fontWeight: 500 }}>
+              <label style={modalLabelStyle}>
                 Meeting Title
                 <input
                   type="text"
@@ -815,8 +818,8 @@ export default function App() {
                 />
               </label>
 
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-                <label style={{ display: 'grid', gap: 4, fontSize: 12.5, fontWeight: 500 }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(195px, 1fr))', gap: 10 }}>
+                <label style={modalLabelStyle}>
                   Type
                   <select
                     value={newMeetingType}
@@ -829,7 +832,7 @@ export default function App() {
                   </select>
                 </label>
                 {newMeetingType !== 'instant' && (
-                  <label style={{ display: 'grid', gap: 4, fontSize: 12.5, fontWeight: 500 }}>
+                  <label style={modalLabelStyle}>
                     Start Time
                     <input
                       type="datetime-local"
@@ -844,8 +847,8 @@ export default function App() {
 
               {newMeetingType !== 'instant' && (
                 <>
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-                    <label style={{ display: 'grid', gap: 4, fontSize: 12.5, fontWeight: 500 }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(195px, 1fr))', gap: 10 }}>
+                    <label style={modalLabelStyle}>
                       End Time (optional)
                       <input
                         type="datetime-local"
@@ -854,7 +857,7 @@ export default function App() {
                         style={modalInputStyle}
                       />
                     </label>
-                    <label style={{ display: 'grid', gap: 4, fontSize: 12.5, fontWeight: 500 }}>
+                    <label style={modalLabelStyle}>
                       Invitee Emails
                       <input
                         type="text"
@@ -865,7 +868,7 @@ export default function App() {
                       />
                     </label>
                   </div>
-                  <label style={{ display: 'grid', gap: 4, fontSize: 12.5, fontWeight: 500 }}>
+                  <label style={modalLabelStyle}>
                     Description (optional)
                     <input
                       type="text"
@@ -879,7 +882,7 @@ export default function App() {
               )}
 
               {newMeetingType === 'recurring' && (
-                <label style={{ display: 'grid', gap: 4, fontSize: 12.5, fontWeight: 500 }}>
+                <label style={modalLabelStyle}>
                   Recurrence Rule (RRULE)
                   <select
                     value={newMeetingRrule}
@@ -905,14 +908,23 @@ export default function App() {
               <button
                 type="button"
                 className="pill-btn"
-                style={{ justifyContent: 'center', fontSize: 12 }}
+                style={{ justifyContent: 'center', fontSize: 12, width: '100%' }}
                 onClick={() => setShowMeetingOptions((p) => !p)}
               >
                 {showMeetingOptions ? 'Hide Security & Policy Options' : 'Security & Policy Options'}
               </button>
 
               {showMeetingOptions && (
-                <div style={{ display: 'grid', gap: 8, padding: 10, borderRadius: 12, background: 'var(--bg-sage-soft)' }}>
+                <div
+                  style={{
+                    display: 'grid',
+                    gap: 8,
+                    padding: 12,
+                    borderRadius: 12,
+                    background: 'var(--km-surface-container-low, #F3F3F6)',
+                    border: '1px solid var(--km-outline-variant, #D0C5B2)',
+                  }}
+                >
                   <input
                     type="password"
                     value={newMeetingPassword}
@@ -939,7 +951,7 @@ export default function App() {
                 </div>
               )}
 
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, flexWrap: 'wrap' }}>
                 <button
                   type="button"
                   className="pill-btn"
@@ -973,17 +985,18 @@ export default function App() {
         >
           <div style={modalOverlayStyle}>
             <form onSubmit={handleCreateGroup} style={modalCardStyle}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <h2 style={{ margin: 0, fontSize: 17 }}>New Group Chat</h2>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                <h2 className="km-font-headline" style={{ margin: 0, fontSize: 17 }}>New Group Chat</h2>
                 <button
                   type="button"
                   className="icon-circle-btn"
+                  aria-label="Close modal"
                   onClick={() => setNewGroupOpen(false)}
                 >
                   <X size={15} />
                 </button>
               </div>
-              <label style={{ display: 'grid', gap: 6, fontSize: 13, fontWeight: 500 }}>
+              <label style={modalLabelStyle}>
                 Group Name
                 <input
                   type="text"
@@ -1038,30 +1051,48 @@ export default function App() {
 const modalOverlayStyle: React.CSSProperties = {
   position: 'fixed',
   inset: 0,
-  background: 'rgba(17, 24, 20, 0.35)',
-  backdropFilter: 'blur(4px)',
+  background: 'rgba(12, 24, 31, 0.42)',
+  backdropFilter: 'blur(6px)',
   display: 'grid',
   placeItems: 'center',
   zIndex: 60,
-  padding: 16,
+  padding: 12,
 };
 
 const modalCardStyle: React.CSSProperties = {
   width: '100%',
-  maxWidth: 420,
-  background: '#ffffff',
+  maxWidth: 'min(520px, calc(100vw - 24px))',
+  maxHeight: 'calc(100dvh - 32px)',
+  overflowY: 'auto',
+  overflowX: 'hidden',
+  boxSizing: 'border-box',
+  background: 'var(--km-surface-container-lowest, #FFFFFF)',
+  color: 'var(--km-on-surface, #1A1C1E)',
   borderRadius: 20,
-  border: '1px solid var(--border-subtle)',
-  boxShadow: 'var(--shadow-card)',
-  padding: 22,
+  border: '1px solid var(--odin-yellow, #D1B05A)',
+  boxShadow: 'var(--km-popover-shadow, var(--shadow-card))',
+  padding: 20,
   display: 'grid',
-  gap: 14,
+  gap: 12,
+};
+
+const modalLabelStyle: React.CSSProperties = {
+  display: 'grid',
+  gap: 5,
+  fontSize: 12.5,
+  fontWeight: 600,
+  minWidth: 0,
 };
 
 const modalInputStyle: React.CSSProperties = {
+  width: '100%',
+  minWidth: 0,
+  maxWidth: '100%',
+  boxSizing: 'border-box',
   padding: '9px 12px',
   borderRadius: 12,
-  border: '1px solid var(--border-subtle)',
+  border: '1px solid var(--km-outline-variant, #D0C5B2)',
   fontSize: 13.5,
-  background: '#ffffff',
+  background: 'var(--km-surface-container-low, #F3F3F6)',
+  color: 'var(--km-on-surface, #1A1C1E)',
 };
