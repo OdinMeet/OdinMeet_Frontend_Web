@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { ConversationSummary, Meeting, PresenceStatus, UserProfile } from '../types/api';
 import { getInitials } from './Avatar';
 import { SpatialDial, type DialPerson } from './SpatialDial';
+import { RADIAL_NAV_ITEMS, type RadialNavId, StudioHeader } from './StudioChrome';
 
 interface HomeHubProps {
   currentUser: UserProfile;
@@ -15,6 +16,7 @@ interface HomeHubProps {
   onToggleSound: () => void;
   onLogout: () => void;
   onOpenChat: (personId?: string, conversationId?: string) => void;
+  onOpenMeetings: () => void;
   onOpenSearch: () => void;
   onNewMeeting: () => void;
   onScheduleMeeting: () => void;
@@ -27,14 +29,6 @@ interface HomeHubProps {
   onOpenSettings: () => void;
 }
 
-const PRESENCE_LABEL: Record<string, string> = {
-  online: 'Available',
-  away: 'Away',
-  busy: 'Busy',
-  dnd: 'Busy',
-  offline: 'Offline',
-};
-
 const PRESENCE_DOT: Record<string, string> = {
   online: '#15803D',
   away: '#B45309',
@@ -42,16 +36,6 @@ const PRESENCE_DOT: Record<string, string> = {
   dnd: '#BA1A1A',
   offline: '#7E7666',
 };
-
-const RADIAL_NAV_ITEMS = [
-  { id: 'home', label: 'Home', icon: 'home' },
-  { id: 'chat', label: 'Chat', icon: 'chat_bubble' },
-  { id: 'meetings', label: 'Meetings', icon: 'videocam' },
-  { id: 'calendar', label: 'Calendar', icon: 'calendar_month' },
-  { id: 'notes', label: 'Notes', icon: 'edit_note' },
-] as const;
-
-type RadialNavId = (typeof RADIAL_NAV_ITEMS)[number]['id'];
 
 function formatMeetingEta(m: Meeting, nowMs: number): { label: string; timeText: string; urgent: boolean } {
   if (m.status === 'live') {
@@ -93,6 +77,7 @@ export const HomeHub: React.FC<HomeHubProps> = ({
   onToggleSound,
   onLogout,
   onOpenChat,
+  onOpenMeetings,
   onOpenSearch,
   onNewMeeting,
   onScheduleMeeting,
@@ -104,14 +89,7 @@ export const HomeHub: React.FC<HomeHubProps> = ({
   onSyncCalendar,
   onOpenSettings,
 }) => {
-  const [darkMode, setDarkMode] = useState<boolean>(() => {
-    if (typeof window === 'undefined') return false;
-    return window.localStorage.getItem('odinmeet_theme') === 'dark';
-  });
   const [dialAngle, setDialAngle] = useState(0);
-  const [profileMenuOpen, setProfileMenuOpen] = useState(false);
-  const [joinPopoverOpen, setJoinPopoverOpen] = useState(false);
-  const [codeDraft, setCodeDraft] = useState('');
   const [arcSearchOpen, setArcSearchOpen] = useState(false);
   const [arcSearchQuery, setArcSearchQuery] = useState('');
   const [activeNavId, setActiveNavId] = useState<RadialNavId>('home');
@@ -142,41 +120,17 @@ export const HomeHub: React.FC<HomeHubProps> = ({
     return null;
   });
 
-  const headerRightRef = useRef<HTMLDivElement>(null);
   const arcInputRef = useRef<HTMLInputElement>(null);
 
-  // Sync dark class on <html>
   useEffect(() => {
-    const root = document.documentElement;
-    if (darkMode) {
-      root.classList.add('dark');
-      window.localStorage.setItem('odinmeet_theme', 'dark');
-    } else {
-      root.classList.remove('dark');
-      window.localStorage.setItem('odinmeet_theme', 'light');
-    }
-  }, [darkMode]);
-
-  // Close popovers on outside click & Escape
-  useEffect(() => {
-    const onDocClick = (e: MouseEvent) => {
-      if (headerRightRef.current && !headerRightRef.current.contains(e.target as Node)) {
-        setProfileMenuOpen(false);
-        setJoinPopoverOpen(false);
-      }
-    };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setArcSearchOpen(false);
-        setProfileMenuOpen(false);
-        setJoinPopoverOpen(false);
         setNotesOpen(false);
       }
     };
-    document.addEventListener('click', onDocClick);
     document.addEventListener('keydown', onKeyDown);
     return () => {
-      document.removeEventListener('click', onDocClick);
       document.removeEventListener('keydown', onKeyDown);
     };
   }, []);
@@ -263,15 +217,6 @@ export const HomeHub: React.FC<HomeHubProps> = ({
     return { matchedPeople, matchedMeetings, matchedChats };
   }, [arcSearchQuery, conversations, otherUsers, upcomingMeetings]);
 
-  const handleJoinCodeSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    const cleaned = codeDraft.trim().toUpperCase();
-    if (!cleaned) return;
-    setCodeDraft('');
-    setJoinPopoverOpen(false);
-    onJoinByCode(cleaned);
-  };
-
   const togglePinPerson = (id: string) => {
     setPinnedIds((prev) => {
       const base = prev !== null ? prev : otherUsers.slice(0, 2).map((u) => u.id);
@@ -300,9 +245,7 @@ export const HomeHub: React.FC<HomeHubProps> = ({
       onOpenChat();
     } else if (id === 'meetings') {
       setNotesOpen(false);
-      const el = document.getElementById('upcoming-meetings-section');
-      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      else onNewMeeting();
+      onOpenMeetings();
     } else if (id === 'calendar') {
       setNotesOpen(false);
       onScheduleMeeting();
@@ -311,362 +254,30 @@ export const HomeHub: React.FC<HomeHubProps> = ({
     }
   };
 
-  const myDotColor = PRESENCE_DOT[myPresence] || PRESENCE_DOT.online;
-  const myStatusLabel = PRESENCE_LABEL[myPresence] || 'Available';
   const activeNavLabel = RADIAL_NAV_ITEMS.find((n) => n.id === activeNavId)?.label || 'Home';
   const nowMs = Date.now();
 
   return (
     <div id="app-root" className="km-root">
-      {/* Subtle Top Utility Bar */}
-      <header className="km-header">
-        {/* Top-Left OdinMeet Brand Logo */}
-        <div className="km-header-group">
-          <div className="km-brand-pill">
-            <img src="/odinmeet-logo.png" alt="OdinMeet logo" />
-          </div>
-        </div>
-
-        {/* Top-Right Action Options + Theme Toggle + Profile Picture */}
-        <div ref={headerRightRef} className="km-header-group">
-          <button
-            type="button"
-            className="km-pill-primary"
-            title="Start New Meeting"
-            aria-label="New Meeting"
-            onClick={onNewMeeting}
-          >
-            <span className="material-symbols-outlined" style={{ fontSize: '16px' }} aria-hidden="true">
-              videocam
-            </span>
-            <span className="km-label-desktop">New Meeting</span>
-            <span className="km-label-tablet">New</span>
-          </button>
-
-          <button
-            type="button"
-            className="km-pill-secondary"
-            title="Join meeting using code"
-            aria-label="Join meeting using code"
-            onClick={(e) => {
-              e.stopPropagation();
-              setProfileMenuOpen(false);
-              setJoinPopoverOpen((v) => !v);
-            }}
-          >
-            <span className="material-symbols-outlined km-pill-icon" aria-hidden="true">
-              pin
-            </span>
-            <span className="km-label-desktop">Join meeting using code</span>
-            <span className="km-label-tablet">Join Code</span>
-          </button>
-
-          <button
-            type="button"
-            className="km-pill-secondary"
-            title="Create New Group"
-            aria-label="New Group"
-            onClick={onNewGroup}
-          >
-            <span className="material-symbols-outlined km-pill-icon" aria-hidden="true">
-              group_add
-            </span>
-            <span className="km-label-desktop">New Group</span>
-            <span className="km-label-tablet">Group</span>
-          </button>
-
-          <button
-            type="button"
-            className="km-pill-secondary"
-            title="Settings"
-            aria-label="Open settings"
-            onClick={onOpenSettings}
-          >
-            <span className="material-symbols-outlined km-pill-icon" aria-hidden="true">
-              settings
-            </span>
-            <span className="km-label-desktop">Settings</span>
-            <span className="km-label-tablet">Settings</span>
-          </button>
-
-          <button
-            type="button"
-            aria-label="Toggle dark or light theme"
-            aria-pressed={darkMode}
-            className="km-theme-btn"
-            onClick={() => setDarkMode((d) => !d)}
-          >
-            <span className="material-symbols-outlined" style={{ fontSize: '16px' }} aria-hidden="true">
-              {darkMode ? 'light_mode' : 'dark_mode'}
-            </span>
-          </button>
-
-          {/* Profile Picture on Top-Right Corner */}
-          <button
-            type="button"
-            aria-label="Open profile status and settings menu"
-            aria-expanded={profileMenuOpen}
-            aria-haspopup="true"
-            className="km-profile-btn"
-            onClick={(e) => {
-              e.stopPropagation();
-              setJoinPopoverOpen(false);
-              setProfileMenuOpen((v) => !v);
-            }}
-          >
-            <div className="km-profile-avatar-wrap">
-              {currentUser.avatar_url ? (
-                <img src={currentUser.avatar_url} alt={currentUser.display_name} />
-              ) : (
-                <span>{getInitials(currentUser.display_name)}</span>
-              )}
-            </div>
-            <span
-              className="km-profile-dot"
-              style={{ backgroundColor: myDotColor }}
-              aria-hidden="true"
-            />
-          </button>
-
-          {/* Profile Status & Quick Settings Dropdown */}
-          {profileMenuOpen && (
-            <div role="menu" aria-label="Status and studio settings" className="km-profile-menu">
-              <div
-                style={{
-                  padding: '6px 8px',
-                  borderBottom: '1px solid var(--km-outline-variant)',
-                  marginBottom: '6px',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: 8,
-                }}
-              >
-                <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--km-on-surface)' }}>
-                  {currentUser.display_name}
-                </span>
-                <span style={{ fontSize: 11, color: 'var(--km-on-surface-variant)' }}>
-                  {myStatusLabel}
-                </span>
-              </div>
-
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 2, marginBottom: 8 }}>
-                {(
-                  [
-                    { status: 'online', label: 'Available', color: '#15803D' },
-                    { status: 'away', label: 'Away', color: '#B45309' },
-                    { status: 'busy', label: 'Busy', color: '#BA1A1A' },
-                  ] as const
-                ).map((item) => (
-                  <button
-                    key={item.status}
-                    type="button"
-                    onClick={() => {
-                      onPresenceChange(item.status);
-                      setProfileMenuOpen(false);
-                    }}
-                    style={{
-                      width: '100%',
-                      textAlign: 'left',
-                      padding: '6px 8px',
-                      borderRadius: 6,
-                      border: 'none',
-                      background:
-                        myPresence === item.status ? 'var(--km-surface-container)' : 'transparent',
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: 8,
-                      cursor: 'pointer',
-                      color: 'var(--km-on-surface)',
-                      fontSize: 13,
-                    }}
-                  >
-                    <span
-                      style={{
-                        width: 10,
-                        height: 10,
-                        borderRadius: 9999,
-                        backgroundColor: item.color,
-                      }}
-                    />
-                    <span>{item.label}</span>
-                  </button>
-                ))}
-              </div>
-
-              <div
-                style={{
-                  borderTop: '1px solid var(--km-outline-variant)',
-                  paddingTop: 6,
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: 2,
-                }}
-              >
-                <button
-                  type="button"
-                  onClick={onToggleSound}
-                  style={{
-                    width: '100%',
-                    padding: '6px 8px',
-                    borderRadius: 6,
-                    border: 'none',
-                    background: 'transparent',
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                    cursor: 'pointer',
-                    color: 'var(--km-on-surface)',
-                    fontSize: 12,
-                  }}
-                >
-                  <span>Wheel Click Audio</span>
-                  <span className="km-font-mono" style={{ color: 'var(--km-primary)' }}>
-                    {soundEnabled ? 'ON' : 'OFF'}
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const next = !alertsEnabled;
-                    setAlertsEnabled(next);
-                    window.localStorage.setItem('odinmeet_unread_alerts', next ? 'on' : 'off');
-                  }}
-                  style={{
-                    width: '100%',
-                    padding: '6px 8px',
-                    borderRadius: 6,
-                    border: 'none',
-                    background: 'transparent',
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                    cursor: 'pointer',
-                    color: 'var(--km-on-surface)',
-                    fontSize: 12,
-                  }}
-                >
-                  <span>Unread Alerts</span>
-                  <span className="km-font-mono" style={{ color: 'var(--km-primary)' }}>
-                    {alertsEnabled ? 'ON' : 'OFF'}
-                  </span>
-                </button>
-                <div
-                  style={{
-                    padding: '6px 8px',
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                    color: 'var(--km-on-surface-variant)',
-                    fontSize: 12,
-                  }}
-                >
-                  <span>Wheel Angle</span>
-                  <span className="km-font-mono">{dialAngle}°</span>
-                </div>
-                <div
-                  style={{
-                    display: 'flex',
-                    gap: 6,
-                    marginTop: 4,
-                    paddingTop: 6,
-                    borderTop: '1px solid var(--km-outline-variant)',
-                  }}
-                >
-                  <button
-                    type="button"
-                    className="km-pill-secondary"
-                    style={{ flex: 1, justifyContent: 'center' }}
-                    onClick={() => {
-                      setProfileMenuOpen(false);
-                      onOpenSettings();
-                    }}
-                  >
-                    Account
-                  </button>
-                  <button
-                    type="button"
-                    className="km-pill-secondary"
-                    style={{ flex: 1, justifyContent: 'center', color: '#BA1A1A' }}
-                    onClick={() => {
-                      setProfileMenuOpen(false);
-                      onLogout();
-                    }}
-                  >
-                    Sign Out
-                  </button>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* Join Meeting Using Code Popover */}
-          {joinPopoverOpen && (
-            <div className="km-quick-popover">
-              <div
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  marginBottom: 8,
-                }}
-              >
-                <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--km-on-surface)' }}>
-                  Join Meeting Using Code
-                </span>
-                <button
-                  type="button"
-                  aria-label="Close"
-                  onClick={() => setJoinPopoverOpen(false)}
-                  style={{
-                    width: 24,
-                    height: 24,
-                    borderRadius: 9999,
-                    border: 'none',
-                    background: 'transparent',
-                    color: 'var(--km-on-surface-variant)',
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    cursor: 'pointer',
-                  }}
-                >
-                  <span className="material-symbols-outlined" style={{ fontSize: 16 }} aria-hidden="true">
-                    close
-                  </span>
-                </button>
-              </div>
-              <form onSubmit={handleJoinCodeSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                <input
-                  type="text"
-                  autoFocus
-                  value={codeDraft}
-                  onChange={(e) => setCodeDraft(e.target.value)}
-                  placeholder="Enter code (e.g. ODIN-482)"
-                  style={{
-                    width: '100%',
-                    borderRadius: 6,
-                    backgroundColor: 'var(--km-surface-container-low)',
-                    border: '1px solid var(--km-outline-variant)',
-                    padding: '7px 10px',
-                    fontSize: 12,
-                    color: 'var(--km-on-surface)',
-                    textTransform: 'uppercase',
-                    outline: 'none',
-                  }}
-                />
-                <button
-                  type="submit"
-                  className="km-pill-primary"
-                  style={{ width: '100%', padding: '7px 12px', borderRadius: 8 }}
-                >
-                  Continue
-                </button>
-              </form>
-            </div>
-          )}
-        </div>
-      </header>
+      <StudioHeader
+        currentUser={currentUser}
+        myPresence={myPresence}
+        soundEnabled={soundEnabled}
+        dialAngle={dialAngle}
+        alertsEnabled={alertsEnabled}
+        onToggleAlerts={() => {
+          const next = !alertsEnabled;
+          setAlertsEnabled(next);
+          window.localStorage.setItem('odinmeet_unread_alerts', next ? 'on' : 'off');
+        }}
+        onPresenceChange={onPresenceChange}
+        onToggleSound={onToggleSound}
+        onLogout={onLogout}
+        onNewMeeting={onNewMeeting}
+        onNewGroup={onNewGroup}
+        onJoinByCode={onJoinByCode}
+        onOpenSettings={onOpenSettings}
+      />
 
       {/* LANDING STAGE: Top Semi-Circle Liquid Glass Dock + Left Radial Menu + Unread & Pinned Chats */}
       <main className="km-stage">
@@ -1553,6 +1164,16 @@ export const HomeHub: React.FC<HomeHubProps> = ({
                   event_upcoming
                 </span>
                 <span>Schedule</span>
+              </button>
+              <button
+                type="button"
+                className="km-pill-secondary"
+                onClick={onOpenMeetings}
+              >
+                <span className="material-symbols-outlined km-pill-icon" style={{ fontSize: 14 }} aria-hidden="true">
+                  view_kanban
+                </span>
+                <span>Meetings Board</span>
               </button>
             </div>
 

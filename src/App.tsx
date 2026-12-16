@@ -30,9 +30,12 @@ import { ChatView } from './components/ChatView';
 import { CommandPalette } from './components/CommandPalette';
 import { HomeHub } from './components/HomeHub';
 import { MeetingRoom } from './components/MeetingRoom';
+import { MeetingsView } from './components/MeetingsView';
 import { SettingsModal } from './components/SettingsModal';
+import { StudioNotesModal } from './components/StudioNotesModal';
+import type { RadialNavId } from './components/StudioChrome';
 
-type AppView = 'hub' | 'chat' | 'meeting';
+type AppView = 'hub' | 'chat' | 'meetings' | 'meeting';
 
 export default function App() {
   const [booting, setBooting] = useState(true);
@@ -59,6 +62,7 @@ export default function App() {
   // Modals & Popovers
   const [searchOpen, setSearchOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [notesOpen, setNotesOpen] = useState(false);
   const [newMeetingOpen, setNewMeetingOpen] = useState(false);
   const [newGroupOpen, setNewGroupOpen] = useState(false);
   const [soundEnabled, setSoundEnabled] = useState(true);
@@ -339,16 +343,17 @@ export default function App() {
 
   const handleStartDirectCall = async (
     person: UserProfile,
-    callType: 'audio' | 'video',
+    callType: 'audio' | 'video' | 'screen',
     conversationId?: string
   ) => {
     setGlobalError(null);
+    const apiCallType: 'audio' | 'video' = callType === 'audio' ? 'audio' : 'video';
     try {
       const invite = await callsApi.ring({
         callee_id: person.id,
         conversation_id: conversationId,
-        call_type: callType,
-        title: `${callType === 'audio' ? 'Audio' : 'Video'} call with ${person.display_name}`,
+        call_type: apiCallType,
+        title: `${apiCallType === 'audio' ? 'Audio' : 'Video'} call with ${person.display_name}`,
       });
       setActiveCall(invite);
       await handleJoinMeeting(invite.meeting_id, callType);
@@ -359,15 +364,32 @@ export default function App() {
 
   const handleStartGroupCall = async (
     conversationId: string,
-    callType: 'audio' | 'video'
+    callType: 'audio' | 'video' | 'screen'
   ) => {
     setGlobalError(null);
+    const apiCallType: 'audio' | 'video' = callType === 'audio' ? 'audio' : 'video';
     try {
-      const res = await conversationsApi.startCall(conversationId, callType);
+      const res = await conversationsApi.startCall(conversationId, apiCallType);
       setMeetings((prev) => [res.meeting, ...prev.filter((m) => m.id !== res.meeting.id)]);
       await handleJoinMeeting(res.meeting.id, callType);
     } catch (err) {
       setGlobalError(err instanceof ApiError ? err.message : 'Unable to start group call.');
+    }
+  };
+
+  const handleNavigateSection = (section: RadialNavId) => {
+    if (section === 'home') {
+      setView('hub');
+      if (user) void loadStudioData(user);
+    } else if (section === 'chat') {
+      setView('chat');
+    } else if (section === 'meetings') {
+      setView('meetings');
+      if (user) void loadStudioData(user);
+    } else if (section === 'calendar') {
+      openMeetingModal('scheduled');
+    } else if (section === 'notes') {
+      setNotesOpen(true);
     }
   };
 
@@ -722,6 +744,11 @@ export default function App() {
           conversations={conversations}
           activeConversationId={activeConversationId}
           presenceMap={presenceMap}
+          myPresence={myPresence}
+          soundEnabled={soundEnabled}
+          onPresenceChange={(s) => void handlePresenceChange(s)}
+          onToggleSound={handleToggleSound}
+          onLogout={() => void handleLogout()}
           onSelectConversation={(id) => setActiveConversationId(id)}
           onSelectPerson={(personId) => void handleOpenChat(personId)}
           onStartDirectCall={(person, callType, convId) =>
@@ -742,7 +769,34 @@ export default function App() {
           onNewMeeting={() => openMeetingModal('instant')}
           onScheduleMeeting={() => openMeetingModal('scheduled')}
           onNewGroup={() => setNewGroupOpen(true)}
+          onJoinByCode={(code) => void handleJoinByCode(code)}
           onOpenSettings={() => setSettingsOpen(true)}
+          onNavigateSection={handleNavigateSection}
+        />
+      ) : view === 'meetings' && user ? (
+        <MeetingsView
+          currentUser={user}
+          users={users}
+          meetings={meetings}
+          conversations={conversations}
+          myPresence={myPresence}
+          soundEnabled={soundEnabled}
+          onPresenceChange={(s) => void handlePresenceChange(s)}
+          onToggleSound={handleToggleSound}
+          onLogout={() => void handleLogout()}
+          onNewMeeting={() => openMeetingModal('instant')}
+          onScheduleMeeting={() => openMeetingModal('scheduled')}
+          onNewGroup={() => setNewGroupOpen(true)}
+          onJoinByCode={(code) => void handleJoinByCode(code)}
+          onOpenSettings={() => setSettingsOpen(true)}
+          onOpenSearch={() => setSearchOpen(true)}
+          onNavigateSection={handleNavigateSection}
+          onJoinMeeting={(id, mode) => void handleJoinMeeting(id, mode)}
+          onCancelMeeting={(m) => void handleCancelMeeting(m)}
+          onDownloadIcs={(m) => void handleDownloadIcs(m)}
+          onSyncCalendar={(m) => void handleSyncCalendar(m)}
+          onOpenMeetingChat={(convId) => void handleOpenChat(undefined, convId)}
+          onMeetingsChanged={() => void loadStudioData(user)}
         />
       ) : user ? (
         <HomeHub
@@ -757,6 +811,10 @@ export default function App() {
           onToggleSound={handleToggleSound}
           onLogout={() => void handleLogout()}
           onOpenChat={(pId, cId) => void handleOpenChat(pId, cId)}
+          onOpenMeetings={() => {
+            setView('meetings');
+            void loadStudioData(user);
+          }}
           onOpenSearch={() => setSearchOpen(true)}
           onNewMeeting={() => openMeetingModal('instant')}
           onScheduleMeeting={() => openMeetingModal('scheduled')}
@@ -769,6 +827,14 @@ export default function App() {
           onOpenSettings={() => setSettingsOpen(true)}
         />
       ) : null}
+
+      {user && (
+        <StudioNotesModal
+          userId={user.id}
+          open={notesOpen}
+          onClose={() => setNotesOpen(false)}
+        />
+      )}
 
       {user && (
         <CommandPalette

@@ -1,5 +1,6 @@
 @import './styles/tokens.css';
 @import './styles/home-kinetic.css';
+@import './styles/studio-sections.css';
 
 .studio-bg {
   min-height: 100%;
