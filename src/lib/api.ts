@@ -507,6 +507,35 @@ export const meetingsApi = {
       body: JSON.stringify(payload),
     });
   },
+  leave(
+    meetingId: string,
+    guestToken?: string
+  ): Promise<{ ended: boolean; meeting: Meeting }> {
+    return apiFetch<{ ended: boolean; meeting: Meeting }>(
+      `/api/v1/meetings/${encodeURIComponent(meetingId)}/leave`,
+      {
+        method: 'POST',
+        body: JSON.stringify(guestToken ? { guest_token: guestToken } : {}),
+      }
+    );
+  },
+  leaveKeepalive(meetingId: string, guestToken?: string): void {
+    const token = getAccessToken();
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (token) headers.Authorization = `Bearer ${token}`;
+    void fetch(`${API_BASE}/api/v1/meetings/${encodeURIComponent(meetingId)}/leave`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(guestToken ? { guest_token: guestToken } : {}),
+      credentials: 'include',
+      keepalive: true,
+    }).catch(() => {});
+  },
+  end(meetingId: string): Promise<Meeting> {
+    return apiFetch<Meeting>(`/api/v1/meetings/${encodeURIComponent(meetingId)}/end`, {
+      method: 'POST',
+    });
+  },
   participants(meetingId: string): Promise<MeetingParticipant[]> {
     return apiFetch<MeetingParticipant[]>(
       `/api/v1/meetings/${encodeURIComponent(meetingId)}/participants`
@@ -887,6 +916,19 @@ export const conversationsApi = {
       method: 'POST',
       body: JSON.stringify({ title, member_ids: memberIds, workspace_id: workspaceId }),
     });
+  },
+  startCall(
+    conversationId: string,
+    callType: 'audio' | 'video' = 'video',
+    title?: string
+  ): Promise<{ meeting: Meeting; message: ChatMessage }> {
+    return apiFetch<{ meeting: Meeting; message: ChatMessage }>(
+      `/api/v1/conversations/${encodeURIComponent(conversationId)}/call`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ call_type: callType, title }),
+      }
+    );
   },
   update(conversationId: string, title: string): Promise<Conversation> {
     return apiFetch<Conversation>(`/api/v1/conversations/${encodeURIComponent(conversationId)}`, {

@@ -221,6 +221,19 @@ export default function App() {
             }
             return { ...prev, status: nextStatus };
           });
+          if (['declined', 'ended', 'missed'].includes(nextStatus)) {
+            void Promise.all([
+              meetingsApi.list().catch(() => [] as Meeting[]),
+              meetingsApi.recent(15).catch(() => [] as Meeting[]),
+            ]).then(([mList, rList]) => {
+              const map = new Map<string, Meeting>();
+              mList.forEach((m) => map.set(m.id, m));
+              rList.forEach((m) => {
+                if (!map.has(m.id)) map.set(m.id, m);
+              });
+              setMeetings(Array.from(map.values()));
+            });
+          }
         } else if (type === 'conversation_updated') {
           void conversationsApi.list().then(setConversations).catch(() => {});
         }
@@ -341,6 +354,20 @@ export default function App() {
       await handleJoinMeeting(invite.meeting_id, callType);
     } catch (err) {
       setGlobalError(err instanceof ApiError ? err.message : 'Unable to start direct call.');
+    }
+  };
+
+  const handleStartGroupCall = async (
+    conversationId: string,
+    callType: 'audio' | 'video'
+  ) => {
+    setGlobalError(null);
+    try {
+      const res = await conversationsApi.startCall(conversationId, callType);
+      setMeetings((prev) => [res.meeting, ...prev.filter((m) => m.id !== res.meeting.id)]);
+      await handleJoinMeeting(res.meeting.id, callType);
+    } catch (err) {
+      setGlobalError(err instanceof ApiError ? err.message : 'Unable to start group call.');
     }
   };
 
@@ -699,6 +726,12 @@ export default function App() {
           onSelectPerson={(personId) => void handleOpenChat(personId)}
           onStartDirectCall={(person, callType, convId) =>
             void handleStartDirectCall(person, callType, convId)
+          }
+          onStartGroupCall={(convId, callType) =>
+            void handleStartGroupCall(convId, callType)
+          }
+          onJoinCallMeeting={(meetingId, callType) =>
+            void handleJoinMeeting(meetingId, callType)
           }
           onConversationsChanged={() => void loadStudioData(user)}
           onBack={() => {

@@ -259,6 +259,49 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
 
   // Persistent meeting chat + WS
   const wsRef = useRef<WsSubscription | null>(null);
+  const leftOnceRef = useRef(false);
+
+  const performLeave = useCallback(async () => {
+    if (leftOnceRef.current) return;
+    leftOnceRef.current = true;
+    try {
+      roomRef.current?.localParticipant.trackPublications.forEach((pub) => {
+        pub.track?.stop();
+      });
+      await roomRef.current?.disconnect().catch(() => {});
+    } catch {
+      // Ignore disconnect errors
+    }
+    await meetingsApi.leave(meeting.id, joinData.guest_token).catch(() => {});
+    onLeave();
+  }, [joinData.guest_token, meeting.id, onLeave]);
+
+  const performEndForAll = useCallback(async () => {
+    if (leftOnceRef.current) return;
+    leftOnceRef.current = true;
+    try {
+      roomRef.current?.localParticipant.trackPublications.forEach((pub) => {
+        pub.track?.stop();
+      });
+      await roomRef.current?.disconnect().catch(() => {});
+    } catch {
+      // Ignore disconnect errors
+    }
+    await meetingsApi.end(meeting.id).catch(() => meetingsApi.leave(meeting.id, joinData.guest_token).catch(() => {}));
+    onLeave();
+  }, [joinData.guest_token, meeting.id, onLeave]);
+
+  useEffect(() => {
+    const onUnload = () => {
+      if (!leftOnceRef.current) {
+        meetingsApi.leaveKeepalive(meeting.id, joinData.guest_token);
+      }
+    };
+    window.addEventListener('pagehide', onUnload);
+    return () => {
+      window.removeEventListener('pagehide', onUnload);
+    };
+  }, [joinData.guest_token, meeting.id]);
   const [meetingConvId, setMeetingConvId] = useState<string | null>(null);
   const [chatMessages, setChatMessages] = useState<MeetingChatItem[]>([]);
   const [chatDraft, setChatDraft] = useState('');
@@ -557,8 +600,13 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
           setSummarySignal((n) => n + 1);
         } else if (type === 'meeting_locked' && typeof data.is_locked === 'boolean') {
           setMeeting((m) => ({ ...m, is_locked: data.is_locked as boolean }));
-        } else if (type === 'meeting_ended') {
-          setNotice('This meeting has been ended by the host.');
+        } else if (type === 'meeting_ended' || (type === 'meeting_room_event' && data.event === 'room_finished')) {
+          setNotice('This meeting has ended.');
+          if (!leftOnceRef.current) {
+            leftOnceRef.current = true;
+            void roomRef.current?.disconnect().catch(() => {});
+            onLeave();
+          }
         } else if (type === 'participant_admitted' && data.user_id === currentUser?.id) {
           void refreshAdmission();
         } else if (type === 'waiting_room_decision') {
@@ -956,7 +1004,7 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
           <p style={{ margin: '0 0 20px', fontSize: 14, color: 'var(--text-secondary)' }}>
             Waiting for the host to admit you to <strong>{meeting.title}</strong>…
           </p>
-          <button type="button" className="pill-btn" onClick={onLeave}>
+          <button type="button" className="pill-btn" onClick={() => void performLeave()}>
             Leave Waiting Room
           </button>
         </div>
@@ -983,7 +1031,7 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
           <p style={{ margin: '0 0 20px', fontSize: 14, color: 'var(--text-secondary)' }}>
             The host did not admit you to <strong>{meeting.title}</strong>.
           </p>
-          <button type="button" className="pill-btn" onClick={onLeave}>
+          <button type="button" className="pill-btn" onClick={() => void performLeave()}>
             Return to Studio
           </button>
         </div>
@@ -1658,8 +1706,9 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
               <button
                 type="button"
                 className="icon-circle-btn"
-                onClick={onLeave}
+                onClick={() => void performLeave()}
                 aria-label="Leave meeting"
+                title="Leave meeting"
                 style={{
                   background: 'var(--danger)',
                   color: '#ffffff',
@@ -1668,6 +1717,24 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
               >
                 <PhoneOff size={16} />
               </button>
+              {isHostOrMod && (
+                <button
+                  type="button"
+                  className="pill-btn"
+                  onClick={() => void performEndForAll()}
+                  aria-label="End meeting for all"
+                  title="End meeting for everyone"
+                  style={{
+                    background: '#93000A',
+                    color: '#ffffff',
+                    borderColor: '#93000A',
+                    fontSize: 11.5,
+                    padding: '6px 10px',
+                  }}
+                >
+                  End All
+                </button>
+              )}
             </div>
           </div>
 

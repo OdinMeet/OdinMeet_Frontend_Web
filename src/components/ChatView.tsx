@@ -53,6 +53,8 @@ interface ChatViewProps {
     callType: 'audio' | 'video',
     conversationId?: string
   ) => void;
+  onStartGroupCall: (conversationId: string, callType: 'audio' | 'video') => void;
+  onJoinCallMeeting: (meetingId: string, callType: 'audio' | 'video') => void;
   onConversationsChanged: () => void;
   onBack: () => void;
   onOpenSearch: () => void;
@@ -125,6 +127,8 @@ export const ChatView: React.FC<ChatViewProps> = ({
   onSelectConversation,
   onSelectPerson,
   onStartDirectCall,
+  onStartGroupCall,
+  onJoinCallMeeting,
   onConversationsChanged,
   onBack,
   onOpenSearch,
@@ -730,14 +734,19 @@ export const ChatView: React.FC<ChatViewProps> = ({
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: 6, position: 'relative' }}>
-            {peerMember && activeId && (
+            {activeId && (
               <>
                 <button
                   type="button"
                   className="icon-circle-btn"
                   style={{ width: 32, height: 32 }}
-                  onClick={() => onStartDirectCall(peerMember, 'audio', activeId)}
+                  onClick={() =>
+                    peerMember
+                      ? onStartDirectCall(peerMember, 'audio', activeId)
+                      : onStartGroupCall(activeId, 'audio')
+                  }
                   aria-label="Start audio call"
+                  title={peerMember ? 'Start audio call' : 'Start / re-initiate group audio call'}
                 >
                   <Phone size={14} />
                 </button>
@@ -745,8 +754,13 @@ export const ChatView: React.FC<ChatViewProps> = ({
                   type="button"
                   className="icon-circle-btn"
                   style={{ width: 32, height: 32 }}
-                  onClick={() => onStartDirectCall(peerMember, 'video', activeId)}
+                  onClick={() =>
+                    peerMember
+                      ? onStartDirectCall(peerMember, 'video', activeId)
+                      : onStartGroupCall(activeId, 'video')
+                  }
                   aria-label="Start video call"
+                  title={peerMember ? 'Start video call' : 'Start / re-initiate group video call'}
                 >
                   <Video size={14} />
                 </button>
@@ -1276,6 +1290,32 @@ export const ChatView: React.FC<ChatViewProps> = ({
                             />
                           )}
                           {m.body && !(gifUrl && m.body === 'GIF') && <span>{m.body}</span>}
+
+                          {m.metadata &&
+                            typeof m.metadata === 'object' &&
+                            m.metadata.event === 'call_started' &&
+                            typeof m.metadata.meeting_id === 'string' && (
+                              <div style={{ marginTop: 8 }}>
+                                <button
+                                  type="button"
+                                  className="pill-btn pill-btn-primary"
+                                  style={{ fontSize: 12, padding: '5px 12px' }}
+                                  onClick={() =>
+                                    onJoinCallMeeting(
+                                      String(m.metadata!.meeting_id),
+                                      m.metadata!.call_type === 'audio' ? 'audio' : 'video'
+                                    )
+                                  }
+                                >
+                                  {m.metadata.call_type === 'audio' ? (
+                                    <Phone size={13} />
+                                  ) : (
+                                    <Video size={13} />
+                                  )}
+                                  Join {m.metadata.call_type === 'audio' ? 'Audio' : 'Video'} Call
+                                </button>
+                              </div>
+                            )}
 
                           {m.attachments && m.attachments.length > 0 && (
                             <div style={{ display: 'grid', gap: 4, marginTop: 6 }}>
