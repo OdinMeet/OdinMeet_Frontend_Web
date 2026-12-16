@@ -1,669 +1,939 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { X } from 'lucide-react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Phone, PhoneOff, Video, X } from 'lucide-react';
 import {
   ApiError,
   authApi,
+  calendarApi,
+  callsApi,
   conversationsApi,
+  getAccessToken,
   meetingsApi,
-  setOnUnauthorized,
+  silentRefresh,
   usersApi,
   workspacesApi,
 } from './lib/api';
 import { detentAudio } from './lib/audio';
+import { connectWebSocket, unwrapRealtimeEvent, type WsSubscription } from './lib/ws';
 import type {
-  AttachmentInfo,
-  AuthTokenResponse,
+  CallInvite,
   ConversationSummary,
+  ExternalCalendarProvider,
   JoinMeetingResponse,
   Meeting,
+  MeetingType,
+  PresenceStatus,
   UserProfile,
-  WorkspaceMemberDetail,
   WorkspaceWithRole,
 } from './types/api';
 import { AuthView } from './components/AuthView';
-import { HomeHub } from './components/HomeHub';
 import { ChatView } from './components/ChatView';
-import { MeetingRoom } from './components/MeetingRoom';
 import { CommandPalette } from './components/CommandPalette';
-import type { DialPerson } from './components/SpatialDial';
+import { HomeHub } from './components/HomeHub';
+import { MeetingRoom } from './components/MeetingRoom';
+import { SettingsModal } from './components/SettingsModal';
 
-type ActiveScreen =
-  | { kind: 'home' }
-  | { kind: 'chat'; conversation: ConversationSummary; person: DialPerson | null }
-  | { kind: 'meeting'; joinData: JoinMeetingResponse; mode: 'audio' | 'video' | 'screen' };
+type AppView = 'hub' | 'chat' | 'meeting';
 
-const isPlaceholderUser = (u: { display_name: string; email?: string }) => {
-  const name = u.display_name.trim();
-  return (
-    /^v1(\b|[\s#_-]*\d*)$/i.test(name) ||
-    /^verify\s+(one|two|three|\d+)/i.test(name)
-  );
-};
-
-export function App() {
+export default function App() {
   const [booting, setBooting] = useState(true);
-  const [me, setMe] = useState<UserProfile | null>(null);
+  const [user, setUser] = useState<UserProfile | null>(null);
+  const [view, setView] = useState<AppView>('hub');
+
+  // Studio data
   const [workspaces, setWorkspaces] = useState<WorkspaceWithRole[]>([]);
   const [activeWorkspaceId, setActiveWorkspaceId] = useState<string | null>(null);
-  const [members, setMembers] = useState<WorkspaceMemberDetail[]>([]);
-  const [globalUsers, setGlobalUsers] = useState<UserProfile[]>([]);
+  const [users, setUsers] = useState<UserProfile[]>([]);
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
   const [meetings, setMeetings] = useState<Meeting[]>([]);
-  const [screen, setScreen] = useState<ActiveScreen>({ kind: 'home' });
-  const [globalError, setGlobalError] = useState<string | null>(null);
+  const [presenceMap, setPresenceMap] = useState<Record<string, PresenceStatus | string>>({});
+  const [myPresence, setMyPresence] = useState<PresenceStatus>('online');
 
-  const [paletteOpen, setPaletteOpen] = useState(false);
+  // Active contexts
+  const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
+  const [activeJoinData, setActiveJoinData] = useState<JoinMeetingResponse | null>(null);
+  const [meetingInitialMode, setMeetingInitialMode] = useState<'audio' | 'video' | 'screen'>('video');
+
+  // Incoming / Outgoing 1:1 Call Invite
+  const [activeCall, setActiveCall] = useState<CallInvite | null>(null);
+
+  // Modals & Popovers
+  const [searchOpen, setSearchOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [newMeetingOpen, setNewMeetingOpen] = useState(false);
   const [newGroupOpen, setNewGroupOpen] = useState(false);
+  const [soundEnabled, setSoundEnabled] = useState(true);
+  const [globalError, setGlobalError] = useState<string | null>(null);
+  const [globalInfo, setGlobalInfo] = useState<string | null>(null);
 
-  const settingsDialogRef = useRef<HTMLDialogElement>(null);
-  const newMeetingDialogRef = useRef<HTMLDialogElement>(null);
-  const newGroupDialogRef = useRef<HTMLDialogElement>(null);
+  // Dialog form state
+  const [newMeetingTitle, setNewMeetingTitle] = useState('');
+  const [newMeetingType, setNewMeetingType] = useState<MeetingType>('instant');
+  const [newMeetingStart, setNewMeetingStart] = useState('');
+  const [newMeetingRrule, setNewMeetingRrule] = useState('');
+  const [newMeetingPassword, setNewMeetingPassword] = useState('');
+  const [newMeetingWaitingRoom, setNewMeetingWaitingRoom] = useState(false);
+  const [newMeetingMuteOnEntry, setNewMeetingMuteOnEntry] = useState(false);
+  const [newMeetingAllowGuest, setNewMeetingAllowGuest] = useState(true);
+  const [showMeetingOptions, setShowMeetingOptions] = useState(false);
 
-  const [meetingTitleInput, setMeetingTitleInput] = useState('Studio Sync');
-  const [groupTitleInput, setGroupTitleInput] = useState('');
-  const [selectedGroupIds, setSelectedGroupIds] = useState<string[]>([]);
-  const [profileNameInput, setProfileNameInput] = useState('');
+  const [newGroupTitle, setNewGroupTitle] = useState('');
+  const [selectedGroupMemberIds, setSelectedGroupMemberIds] = useState<string[]>([]);
 
-  // Clean up Web Audio context on app unmount
-  useEffect(() => {
-    return () => detentAudio.dispose();
-  }, []);
+  const globalWsRef = useRef<WsSubscription | null>(null);
 
-  // Global 401 handler
-  useEffect(() => {
-    setOnUnauthorized(() => {
-      setMe(null);
-      setScreen({ kind: 'home' });
+  const initialJoinCode = (() => {
+    const path = window.location.pathname;
+    if (path.startsWith('/join/')) {
+      return path.replace('/join/', '').split('/')[0] || undefined;
+    }
+    const params = new URLSearchParams(window.location.search);
+    return params.get('join') || undefined;
+  })();
+
+  const loadStudioData = useCallback(async (me: UserProfile) => {
+    const [wsList, userList, convList, recentConvs, meetingList, recentMeetings] = await Promise.all([
+      workspacesApi.list().catch(() => [] as WorkspaceWithRole[]),
+      usersApi.search('').catch(() => [] as UserProfile[]),
+      conversationsApi.list().catch(() => [] as ConversationSummary[]),
+      conversationsApi.recent(20).catch(() => [] as ConversationSummary[]),
+      meetingsApi.list().catch(() => [] as Meeting[]),
+      meetingsApi.recent(15).catch(() => [] as Meeting[]),
+    ]);
+
+    setWorkspaces(wsList);
+    setActiveWorkspaceId((prev) => prev || wsList[0]?.workspace.id || null);
+
+    const userMap = new Map<string, UserProfile>();
+    userMap.set(me.id, me);
+    userList.forEach((u) => userMap.set(u.id, u));
+    const mergedUsers = Array.from(userMap.values());
+    setUsers(mergedUsers);
+
+    const convMap = new Map<string, ConversationSummary>();
+    convList.forEach((c) => convMap.set(c.conversation.id, c));
+    recentConvs.forEach((c) => {
+      if (!convMap.has(c.conversation.id)) convMap.set(c.conversation.id, c);
     });
-    return () => setOnUnauthorized(null);
+    setConversations(Array.from(convMap.values()));
+
+    const mMap = new Map<string, Meeting>();
+    meetingList.forEach((m) => mMap.set(m.id, m));
+    recentMeetings.forEach((m) => {
+      if (!mMap.has(m.id)) mMap.set(m.id, m);
+    });
+    setMeetings(Array.from(mMap.values()));
+
+    // Handle calendar OAuth callback if returning from Google/Microsoft
+    const path = window.location.pathname;
+    const params = new URLSearchParams(window.location.search);
+    if (path.includes('/calendar/callback') && params.get('code') && params.get('state')) {
+      const provider = (window.sessionStorage.getItem('odinmeet_calendar_provider') ||
+        'google') as ExternalCalendarProvider;
+      const redirectUri = `${window.location.origin}/calendar/callback`;
+      calendarApi
+        .callback(provider, {
+          code: params.get('code')!,
+          state: params.get('state')!,
+          redirect_uri: redirectUri,
+        })
+        .then(() => {
+          setGlobalInfo(`${provider} calendar connected.`);
+          window.sessionStorage.removeItem('odinmeet_calendar_provider');
+          window.history.replaceState({}, '', '/');
+        })
+        .catch((err) => {
+          setGlobalError(err instanceof ApiError ? err.message : 'Calendar OAuth callback failed.');
+        });
+    }
   }, []);
 
-  // Global Cmd+K / Ctrl+K shortcut
+  // Boot: attempt silent cookie refresh on mount
   useEffect(() => {
+    let active = true;
+    const boot = async () => {
+      try {
+        const refreshed = await silentRefresh();
+        if (refreshed?.user && getAccessToken() && active) {
+          setUser(refreshed.user);
+          await loadStudioData(refreshed.user);
+        }
+      } catch {
+        // User remains unauthenticated
+      } finally {
+        if (active) setBooting(false);
+      }
+    };
+    void boot();
+    return () => {
+      active = false;
+    };
+  }, [loadStudioData]);
+
+  // Global /ws for real-time presence, calls, and workspace updates
+  useEffect(() => {
+    if (!user) return;
+    const sub = connectWebSocket('/ws', {
+      onOpen: () => {
+        if (users.length > 0) {
+          sub.send({ type: 'subscribe_presence', user_ids: users.map((u) => u.id) });
+        }
+      },
+      onMessage: (raw) => {
+        const parsed = unwrapRealtimeEvent(raw);
+        if (!parsed) return;
+        const { type, data } = parsed;
+
+        if (type === 'presence_changed' && typeof data.user_id === 'string') {
+          const uid = data.user_id;
+          const status = String(data.status || 'online');
+          setPresenceMap((prev) => ({ ...prev, [uid]: status }));
+          if (uid === user.id && ['online', 'away', 'busy', 'dnd', 'offline'].includes(status)) {
+            setMyPresence(status as PresenceStatus);
+          }
+        } else if (type === 'call_ringing') {
+          const invite: CallInvite = {
+            id: String(data.invite_id || ''),
+            caller_id: String(data.caller_id || ''),
+            callee_id: String(data.callee_id || ''),
+            conversation_id: typeof data.conversation_id === 'string' ? data.conversation_id : null,
+            meeting_id: String(data.meeting_id || ''),
+            call_type: String(data.call_type || 'video'),
+            status: 'ringing',
+            expires_at: new Date(Date.now() + 60000).toISOString(),
+            created_at: new Date().toISOString(),
+            updated_at: new Date().toISOString(),
+          };
+          if (invite.callee_id === user.id) {
+            setActiveCall(invite);
+          }
+        } else if (type === 'call_updated' && typeof data.invite_id === 'string') {
+          const nextStatus = String(data.status || '');
+          setActiveCall((prev) => {
+            if (!prev || prev.id !== data.invite_id) return prev;
+            if (['declined', 'ended', 'missed'].includes(nextStatus)) {
+              return null;
+            }
+            return { ...prev, status: nextStatus };
+          });
+        } else if (type === 'conversation_updated') {
+          void conversationsApi.list().then(setConversations).catch(() => {});
+        }
+      },
+    });
+    globalWsRef.current = sub;
+    return () => {
+      sub.close();
+      globalWsRef.current = null;
+    };
+  }, [user, users.length]);
+
+  // Keep presence subscriptions synced when teammate directory changes
+  useEffect(() => {
+    if (users.length > 0) {
+      globalWsRef.current?.send({
+        type: 'subscribe_presence',
+        user_ids: users.map((u) => u.id),
+      });
+    }
+  }, [users]);
+
+  // Cmd/Ctrl + K global shortcut for Command Palette
+  useEffect(() => {
+    if (!user) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
-        if (me) setPaletteOpen((p) => !p);
+        setSearchOpen((prev) => !prev);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [me]);
+  }, [user]);
 
-  const loadWorkspaceData = useCallback(async (user: UserProfile) => {
-    setProfileNameInput(user.display_name);
-    const [wsRes, convRes, mtgRes, usersRes] = await Promise.allSettled([
-      workspacesApi.list(),
-      conversationsApi.list(),
-      meetingsApi.list(),
-      usersApi.search(''),
-    ]);
-
-    if (wsRes.status === 'fulfilled') {
-      setWorkspaces(wsRes.value);
-      const firstWs = wsRes.value[0]?.workspace.id ?? null;
-      setActiveWorkspaceId(firstWs);
-      if (firstWs) {
-        workspacesApi
-          .members(firstWs)
-          .then(setMembers)
-          .catch(() => {});
-      }
+  const handleAuthenticated = async (me: UserProfile, verificationTokenDev?: string | null) => {
+    setUser(me);
+    setView('hub');
+    if (verificationTokenDev) {
+      setGlobalInfo(`Account created. Dev verification token: ${verificationTokenDev}`);
     }
-    if (convRes.status === 'fulfilled') {
-      setConversations(Array.isArray(convRes.value) ? convRes.value : []);
-    }
-    if (mtgRes.status === 'fulfilled') {
-      setMeetings(Array.isArray(mtgRes.value) ? mtgRes.value : []);
-    }
-    if (usersRes.status === 'fulfilled') {
-      setGlobalUsers(Array.isArray(usersRes.value) ? usersRes.value : []);
-    }
-  }, []);
-
-  // Attempt silent refresh on initial load
-  useEffect(() => {
-    let cancelled = false;
-    authApi
-      .refresh()
-      .then(async (auth) => {
-        if (cancelled) return;
-        if (auth?.user) {
-          setMe(auth.user);
-          await loadWorkspaceData(auth.user);
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setBooting(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [loadWorkspaceData]);
-
-  // Sync native <dialog> modals
-  useEffect(() => {
-    const d = settingsDialogRef.current;
-    if (!d) return;
-    if (settingsOpen && !d.open) d.showModal();
-    else if (!settingsOpen && d.open) d.close();
-  }, [settingsOpen]);
-
-  useEffect(() => {
-    const d = newMeetingDialogRef.current;
-    if (!d) return;
-    if (newMeetingOpen && !d.open) d.showModal();
-    else if (!newMeetingOpen && d.open) d.close();
-  }, [newMeetingOpen]);
-
-  useEffect(() => {
-    const d = newGroupDialogRef.current;
-    if (!d) return;
-    if (newGroupOpen && !d.open) d.showModal();
-    else if (!newGroupOpen && d.open) d.close();
-  }, [newGroupOpen]);
-
-  const handleAuthenticated = async (auth: AuthTokenResponse) => {
-    setMe(auth.user);
-    setGlobalError(null);
-    await loadWorkspaceData(auth.user);
+    await loadStudioData(me);
   };
 
-  const handleJoinByCode = async (joinCode: string, guestName: string) => {
-    const mtg = await meetingsApi.getByCode(joinCode);
-    let joinData = await meetingsApi.join(mtg.id, { guest_name: guestName });
-
-    // External guests always wait for the host, even when the meeting's
-    // waiting-room toggle is off. Re-join with the stable guest token until
-    // the host admits them, so the room can connect with a LiveKit token.
-    let attempts = 0;
-    while (!joinData.admitted) {
-      const guestToken = joinData.guest_token;
-      if (!guestToken) {
-        throw new Error('Missing guest token. Please try again.');
-      }
-      if (attempts >= 36) {
-        throw new Error('Still waiting for the host to admit you. Please try again.');
-      }
-      await new Promise((resolve) => setTimeout(resolve, 5000));
-      joinData = await meetingsApi.join(mtg.id, { guest_token: guestToken });
-      if (joinData.waiting_status === 'rejected') {
-        throw new Error('You were rejected from this meeting.');
-      }
-      attempts += 1;
-    }
-
-    setScreen({ kind: 'meeting', joinData, mode: 'video' });
+  const handleJoinAsGuest = (joined: JoinMeetingResponse) => {
+    setActiveJoinData(joined);
+    setMeetingInitialMode('video');
+    setView('meeting');
   };
 
-  const teammates: DialPerson[] = useMemo(() => {
-    const byId = new Map<string, DialPerson>();
-    if (me) {
-      byId.set(me.id, {
-        id: me.id,
-        display_name: me.display_name,
-        email: me.email,
-        avatar_url: me.avatar_url,
-        role_label: 'You • Personal Notes',
-        online: true,
-      });
-    }
-    for (const u of globalUsers) {
-      if (u.id === me?.id || u.status !== 'active' || isPlaceholderUser(u)) continue;
-      byId.set(u.id, {
-        id: u.id,
-        display_name: u.display_name,
-        email: u.email,
-        avatar_url: u.avatar_url,
-        role_label: 'Studio Member',
-        online: true,
-      });
-    }
-    for (const m of members) {
-      if (m.user_id === me?.id || isPlaceholderUser(m)) continue;
-      byId.set(m.user_id, {
-        id: m.user_id,
-        display_name: m.display_name,
-        email: m.email,
-        avatar_url: m.avatar_url,
-        role_label: m.role.charAt(0).toUpperCase() + m.role.slice(1),
-        online: true,
-      });
-    }
-    return Array.from(byId.values());
-  }, [globalUsers, members, me]);
-
-  const knownUsers: UserProfile[] = useMemo(() => {
-    const map = new Map<string, UserProfile>();
-    for (const u of globalUsers) {
-      if (!isPlaceholderUser(u)) map.set(u.id, u);
-    }
-    for (const m of members) {
-      if (!map.has(m.user_id) && !isPlaceholderUser(m)) {
-        map.set(m.user_id, {
-          id: m.user_id,
-          email: m.email,
-          email_verified: true,
-          display_name: m.display_name,
-          avatar_url: m.avatar_url,
-          status: 'active',
-          created_at: m.created_at,
-        });
-      }
-    }
-    return Array.from(map.values());
-  }, [globalUsers, members]);
-
-  const sharedFiles = useMemo(() => {
-    const items: Array<{
-      attachment: AttachmentInfo;
-      conversationId: string;
-      conversationTitle: string;
-    }> = [];
-    for (const c of conversations) {
-      for (const att of c.last_message?.attachments ?? []) {
-        items.push({
-          attachment: att,
-          conversationId: c.id,
-          conversationTitle: c.title || 'Studio Chat',
-        });
-      }
-    }
-    return items;
-  }, [conversations]);
-
-  const openChatWithPerson = async (person: DialPerson) => {
+  const handleOpenChat = async (personId?: string, conversationId?: string) => {
     setGlobalError(null);
-    const existing = conversations.find(
-      (c) =>
-        c.kind === 'dm' &&
-        c.participants?.some((p) => p.user_id === person.id)
-    );
-    if (existing) {
-      setScreen({ kind: 'chat', conversation: existing, person });
+    if (conversationId) {
+      setActiveConversationId(conversationId);
+      setView('chat');
       return;
     }
-    try {
-      const created = await conversationsApi.createDm(person.id);
-      setConversations((prev) => [created, ...prev.filter((c) => c.id !== created.id)]);
-      setScreen({ kind: 'chat', conversation: created, person });
-    } catch (err) {
-      setGlobalError(
-        err instanceof ApiError ? err.message : `Could not open chat with ${person.display_name}.`
-      );
-    }
-  };
 
-  const ensureWorkspaceId = useCallback(async (): Promise<string> => {
-    if (activeWorkspaceId) return activeWorkspaceId;
-    const existing = await workspacesApi.list();
-    if (existing.length > 0) {
-      const id = existing[0].workspace.id;
-      setWorkspaces(existing);
-      setActiveWorkspaceId(id);
-      return id;
-    }
-    const slug = `studio-${Math.random().toString(36).slice(2, 8)}`;
-    const created = await workspacesApi.create({ name: 'OdinMeet Studio', slug });
-    setWorkspaces([{ workspace: created, role: 'owner' }]);
-    setActiveWorkspaceId(created.id);
-    return created.id;
-  }, [activeWorkspaceId]);
-
-  const handleStartCall = async (
-    mode: 'audio' | 'video' | 'screen',
-    title: string,
-    options?: { conversationId?: string; inviteeEmails?: string[] }
-  ) => {
-    try {
-      const workspaceId = await ensureWorkspaceId();
-      const mtg = await meetingsApi.create({
-        workspace_id: workspaceId,
-        title,
-        meeting_type: 'instant',
-        allow_screen_share: true,
-        allow_chat: true,
-        ...(options?.inviteeEmails?.length ? { invitee_emails: options.inviteeEmails } : {}),
-      });
-      if (options?.conversationId) {
-        const label = mode === 'audio' ? 'Audio Call' : mode === 'screen' ? 'Screen Share' : 'Video Call';
-        conversationsApi
-          .sendMessage(options.conversationId, {
-            body: `Started a ${label}: ${mtg.title}\nJoin Code: ${mtg.join_code}`,
-          })
-          .catch(() => {});
+    if (personId) {
+      try {
+        const wsId = activeWorkspaceId || workspaces[0]?.workspace.id;
+        const conv = await conversationsApi.createDm(personId, wsId);
+        setConversations((prev) => {
+          const exists = prev.some((c) => c.conversation.id === conv.id);
+          return exists ? prev : [{ conversation: conv, unread_count: 0 }, ...prev];
+        });
+        setActiveConversationId(conv.id);
+        setView('chat');
+      } catch (err) {
+        setGlobalError(err instanceof ApiError ? err.message : 'Unable to start direct chat.');
       }
-      const joinData = await meetingsApi.join(mtg.id, {});
-      setMeetings((prev) => [mtg, ...prev]);
-      setScreen({ kind: 'meeting', joinData, mode });
+      return;
+    }
+
+    setActiveConversationId(conversations[0]?.conversation.id || null);
+    setView('chat');
+  };
+
+  const handleJoinMeeting = async (
+    meetingId: string,
+    mode: 'audio' | 'video' | 'screen' = 'video'
+  ) => {
+    setGlobalError(null);
+    try {
+      const joined = await meetingsApi.join(meetingId, {});
+      setMeetingInitialMode(mode);
+      setActiveJoinData(joined);
+      setView('meeting');
     } catch (err) {
-      setGlobalError(err instanceof ApiError ? err.message : 'Failed to start LiveKit meeting.');
+      setGlobalError(err instanceof ApiError ? err.message : 'Unable to join meeting.');
     }
   };
 
-  const handleCreateMeetingSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setNewMeetingOpen(false);
-    await handleStartCall('video', meetingTitleInput.trim() || 'Studio Call');
+  const handleJoinByCode = async (code: string) => {
+    setGlobalError(null);
+    try {
+      const meeting = await meetingsApi.getByCode(code);
+      await handleJoinMeeting(meeting.id, 'video');
+    } catch (err) {
+      setGlobalError(err instanceof ApiError ? err.message : `No meeting found for code ${code}`);
+    }
   };
 
-  const handleCreateGroupSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!groupTitleInput.trim() || selectedGroupIds.length === 0) return;
+  const handleStartDirectCall = async (
+    person: UserProfile,
+    callType: 'audio' | 'video',
+    conversationId?: string
+  ) => {
+    setGlobalError(null);
     try {
-      const conv = await conversationsApi.createGroup(groupTitleInput.trim(), selectedGroupIds);
-      setConversations((prev) => [conv, ...prev]);
+      const invite = await callsApi.ring({
+        callee_id: person.id,
+        conversation_id: conversationId,
+        call_type: callType,
+        title: `${callType === 'audio' ? 'Audio' : 'Video'} call with ${person.display_name}`,
+      });
+      setActiveCall(invite);
+      await handleJoinMeeting(invite.meeting_id, callType);
+    } catch (err) {
+      setGlobalError(err instanceof ApiError ? err.message : 'Unable to start direct call.');
+    }
+  };
+
+  const handleAcceptCall = async () => {
+    if (!activeCall) return;
+    try {
+      await callsApi.accept(activeCall.id);
+      const targetMeeting = activeCall.meeting_id;
+      const mode = activeCall.call_type === 'audio' ? 'audio' : 'video';
+      setActiveCall(null);
+      await handleJoinMeeting(targetMeeting, mode);
+    } catch (err) {
+      setGlobalError(err instanceof ApiError ? err.message : 'Unable to accept call.');
+    }
+  };
+
+  const handleDeclineCall = async () => {
+    if (!activeCall) return;
+    try {
+      await callsApi.decline(activeCall.id);
+    } catch {
+      // Ignore
+    }
+    setActiveCall(null);
+  };
+
+  const handleCreateMeeting = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setGlobalError(null);
+    try {
+      const wsId = activeWorkspaceId || workspaces[0]?.workspace.id;
+      const startIso = newMeetingStart ? new Date(newMeetingStart).toISOString() : undefined;
+      const created = await meetingsApi.create({
+        workspace_id: wsId,
+        title: newMeetingTitle.trim() || 'Studio Sync',
+        meeting_type: newMeetingType,
+        scheduled_start_at: startIso,
+        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
+        rrule: newMeetingType === 'recurring' ? newMeetingRrule || 'FREQ=WEEKLY;COUNT=5' : undefined,
+        password: newMeetingPassword.trim() || undefined,
+        waiting_room_enabled: newMeetingWaitingRoom,
+        mute_on_entry: newMeetingMuteOnEntry,
+        allow_guest_join: newMeetingAllowGuest,
+      });
+      setMeetings((prev) => [created, ...prev]);
+      setNewMeetingTitle('');
+      setNewMeetingPassword('');
+      setNewMeetingStart('');
+      setNewMeetingRrule('');
+      setShowMeetingOptions(false);
+      setNewMeetingOpen(false);
+      if (newMeetingType === 'instant') {
+        await handleJoinMeeting(created.id, 'video');
+      } else {
+        setGlobalInfo(`Scheduled "${created.title}" (Code: ${created.join_code}).`);
+      }
+    } catch (err) {
+      setGlobalError(err instanceof ApiError ? err.message : 'Failed to create meeting.');
+    }
+  };
+
+  const handleCreateGroup = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newGroupTitle.trim()) return;
+    setGlobalError(null);
+    try {
+      const wsId = activeWorkspaceId || workspaces[0]?.workspace.id;
+      const created = await conversationsApi.createGroup(
+        newGroupTitle.trim(),
+        selectedGroupMemberIds,
+        wsId
+      );
+      setConversations((prev) => [{ conversation: created, unread_count: 0 }, ...prev]);
+      setNewGroupTitle('');
+      setSelectedGroupMemberIds([]);
       setNewGroupOpen(false);
-      setGroupTitleInput('');
-      setSelectedGroupIds([]);
-      setScreen({ kind: 'chat', conversation: conv, person: null });
+      setActiveConversationId(created.id);
+      setView('chat');
     } catch (err) {
       setGlobalError(err instanceof ApiError ? err.message : 'Failed to create group chat.');
     }
   };
 
-  const handleSaveProfile = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleDownloadIcs = async (m: Meeting) => {
     try {
-      const updated = await usersApi.updateMe({ display_name: profileNameInput.trim() });
-      setMe(updated);
-      setSettingsOpen(false);
+      const ics = await calendarApi.downloadIcs(m.id);
+      const blob = new Blob([ics], { type: 'text/calendar;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `meeting-${m.join_code}.ics`;
+      a.click();
+      URL.revokeObjectURL(url);
     } catch (err) {
-      setGlobalError(err instanceof ApiError ? err.message : 'Failed to update profile.');
+      setGlobalError(err instanceof ApiError ? err.message : 'Failed downloading .ics invite.');
     }
+  };
+
+  const handleSyncCalendar = async (m: Meeting) => {
+    try {
+      const synced = await calendarApi.syncMeeting(m.id);
+      setGlobalInfo(
+        synced.length > 0
+          ? `Synced "${m.title}" to ${synced.map((s) => s.provider).join(', ')}.`
+          : 'No connected calendars found. Connect Google or Microsoft in Settings.'
+      );
+    } catch (err) {
+      setGlobalError(err instanceof ApiError ? err.message : 'Calendar sync failed.');
+    }
+  };
+
+  const handlePresenceChange = async (status: PresenceStatus) => {
+    setMyPresence(status);
+    globalWsRef.current?.send({ type: 'set_presence', status });
+    try {
+      await usersApi.setMyPresence(status);
+      if (user) {
+        setPresenceMap((prev) => ({ ...prev, [user.id]: status }));
+      }
+    } catch (err) {
+      setGlobalError(err instanceof ApiError ? err.message : 'Failed updating presence.');
+    }
+  };
+
+  const handleToggleSound = () => {
+    const next = !soundEnabled;
+    setSoundEnabled(next);
+    detentAudio.setEnabled(next);
   };
 
   const handleLogout = async () => {
     await authApi.logout();
+    setUser(null);
+    setView('hub');
     setSettingsOpen(false);
-    setMe(null);
-    setScreen({ kind: 'home' });
+    setActiveCall(null);
   };
 
   if (booting) {
     return (
       <div className="studio-bg" style={{ minHeight: '100vh', display: 'grid', placeItems: 'center' }}>
         <div style={{ fontSize: 14, color: 'var(--text-secondary)', fontWeight: 500 }}>
-          Connecting to OdinMeet Studio…
+          Loading OdinMeet Studio…
         </div>
       </div>
     );
   }
 
-  if (!me && screen.kind !== 'meeting') {
-    return <AuthView onAuthenticated={handleAuthenticated} onJoinByCode={handleJoinByCode} />;
+  if (!user && view !== 'meeting') {
+    return (
+      <AuthView
+        initialJoinCode={initialJoinCode}
+        onAuthenticated={(u, tok) => void handleAuthenticated(u, tok)}
+        onJoinAsGuest={handleJoinAsGuest}
+      />
+    );
   }
+
+  const callerName =
+    activeCall && users.find((u) => u.id === activeCall.caller_id)?.display_name;
 
   return (
     <>
       {globalError && (
         <div
-          className="error-banner"
-          role="alert"
-          style={{ position: 'fixed', top: 14, left: '50%', transform: 'translateX(-50%)', zIndex: 50 }}
+          style={{
+            position: 'fixed',
+            top: 14,
+            left: '50%',
+            transform: 'translateX(-50%)',
+            zIndex: 70,
+            maxWidth: 460,
+            width: '92%',
+          }}
         >
-          <span>{globalError}</span>
+          <div className="error-banner" role="alert">
+            <span>{globalError}</span>
+            <button
+              type="button"
+              onClick={() => setGlobalError(null)}
+              style={{ border: 'none', background: 'transparent', cursor: 'pointer', color: 'inherit' }}
+            >
+              <X size={14} />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {globalInfo && (
+        <div
+          style={{
+            position: 'fixed',
+            top: 14,
+            left: '50%',
+            transform: 'translateX(-50%)',
+            zIndex: 70,
+            maxWidth: 480,
+            width: '92%',
+            padding: '10px 14px',
+            borderRadius: 12,
+            background: '#ffffff',
+            border: '1px solid var(--border-strong)',
+            boxShadow: 'var(--shadow-card)',
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            gap: 10,
+            fontSize: 13,
+          }}
+        >
+          <span>{globalInfo}</span>
           <button
             type="button"
-            onClick={() => setGlobalError(null)}
-            style={{ border: 'none', background: 'transparent', cursor: 'pointer', color: 'inherit' }}
-            aria-label="Dismiss error"
+            onClick={() => setGlobalInfo(null)}
+            style={{ border: 'none', background: 'transparent', cursor: 'pointer' }}
           >
             <X size={14} />
           </button>
         </div>
       )}
 
-      {screen.kind === 'meeting' && (
-        <MeetingRoom
-          joinData={screen.joinData}
-          initialMode={screen.mode}
-          onLeave={() => setScreen({ kind: 'home' })}
-        />
-      )}
-
-      {screen.kind === 'chat' && me && (
-        <ChatView
-          me={me}
-          conversation={screen.conversation}
-          teammates={teammates}
-          activePerson={screen.person}
-          onBackHome={() => setScreen({ kind: 'home' })}
-          onOpenSearch={() => setPaletteOpen(true)}
-          onSelectTeammate={(p) => void openChatWithPerson(p)}
-          onStartCall={(mode, title) => {
-            const inviteeEmails = screen.person?.email ? [screen.person.email] : undefined;
-            void handleStartCall(mode, title, {
-              conversationId: screen.conversation.id,
-              inviteeEmails,
-            });
+      {/* Incoming 1:1 Call Notification Banner */}
+      {activeCall && activeCall.callee_id === user?.id && activeCall.status === 'ringing' && (
+        <div
+          role="alertdialog"
+          aria-label="Incoming call"
+          style={{
+            position: 'fixed',
+            bottom: 20,
+            right: 20,
+            zIndex: 75,
+            background: '#ffffff',
+            border: '1px solid var(--border-strong)',
+            borderRadius: 18,
+            boxShadow: 'var(--shadow-card)',
+            padding: '14px 16px',
+            display: 'flex',
+            alignItems: 'center',
+            gap: 14,
+            maxWidth: 360,
           }}
-          onJoinMeetingCode={async (code) => {
-            try {
-              const mtg = await meetingsApi.getByCode(code);
-              const joinData = await meetingsApi.join(mtg.id, {});
-              setScreen({ kind: 'meeting', joinData, mode: 'video' });
-            } catch (err) {
-              setGlobalError(err instanceof ApiError ? err.message : 'Unable to join meeting.');
-            }
-          }}
-        />
-      )}
-
-      {screen.kind === 'home' && me && (
-        <HomeHub
-          me={me}
-          teammates={teammates}
-          conversations={conversations}
-          onOpenChatWithPerson={(p) => void openChatWithPerson(p)}
-          onOpenConversation={(conv) => setScreen({ kind: 'chat', conversation: conv, person: null })}
-          onOpenSearch={() => setPaletteOpen(true)}
-          onOpenSettings={() => setSettingsOpen(true)}
-        />
-      )}
-
-      {me && (
-        <CommandPalette
-          open={paletteOpen}
-          onClose={() => setPaletteOpen(false)}
-          knownUsers={knownUsers}
-          meetings={meetings}
-          sharedFiles={sharedFiles}
-          onSelectUser={(u) =>
-            void openChatWithPerson({
-              id: u.id,
-              display_name: u.display_name,
-              email: u.email,
-              avatar_url: u.avatar_url,
-              online: u.status === 'active',
-            })
-          }
-          onJoinMeeting={async (m) => {
-            try {
-              const joinData = await meetingsApi.join(m.id, {});
-              setScreen({ kind: 'meeting', joinData, mode: 'video' });
-            } catch (err) {
-              setGlobalError(err instanceof ApiError ? err.message : 'Unable to join meeting.');
-            }
-          }}
-          onOpenFile={(item) => {
-            const conv = conversations.find((c) => c.id === item.conversationId);
-            if (conv) setScreen({ kind: 'chat', conversation: conv, person: null });
-          }}
-          onOpenNewMeeting={() => setNewMeetingOpen(true)}
-          onOpenNewGroup={() => setNewGroupOpen(true)}
-        />
-      )}
-
-      {/* Settings Modal */}
-      <dialog ref={settingsDialogRef} aria-labelledby="settings-title">
-        <div style={{ padding: 22 }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
-            <h1 id="settings-title" style={{ margin: 0, fontSize: 18, fontWeight: 700 }}>
-              Studio Settings
-            </h1>
+        >
+          <div
+            style={{
+              width: 38,
+              height: 38,
+              borderRadius: 12,
+              background: 'var(--accent-green-light)',
+              color: 'var(--accent-green)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
+          >
+            {activeCall.call_type === 'audio' ? <Phone size={18} /> : <Video size={18} />}
+          </div>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div style={{ fontSize: 13.5, fontWeight: 700 }}>
+              Incoming {activeCall.call_type} call
+            </div>
+            <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+              {callerName || 'Teammate'} is calling…
+            </div>
+          </div>
+          <div style={{ display: 'flex', gap: 6 }}>
             <button
               type="button"
               className="icon-circle-btn"
-              onClick={() => setSettingsOpen(false)}
-              aria-label="Close settings"
+              style={{ background: '#FEE2E2', color: '#B91C1C', borderColor: 'transparent' }}
+              onClick={() => void handleDeclineCall()}
+              aria-label="Decline call"
             >
-              <X size={15} />
+              <PhoneOff size={15} />
+            </button>
+            <button
+              type="button"
+              className="pill-btn pill-btn-primary"
+              onClick={() => void handleAcceptCall()}
+            >
+              Accept
             </button>
           </div>
+        </div>
+      )}
 
-          <form onSubmit={handleSaveProfile} style={{ display: 'grid', gap: 14 }}>
-            <label style={{ display: 'grid', gap: 5, fontSize: 13, fontWeight: 500 }}>
-              Display Name
-              <input
-                type="text"
-                required
-                value={profileNameInput}
-                onChange={(e) => setProfileNameInput(e.target.value)}
-                style={{ padding: '9px 12px', borderRadius: 10, border: '1px solid var(--border-subtle)' }}
-              />
-            </label>
+      {view === 'meeting' && activeJoinData ? (
+        <MeetingRoom
+          joinData={activeJoinData}
+          initialMode={meetingInitialMode}
+          currentUser={user}
+          onLeave={() => {
+            if (activeCall) {
+              void callsApi.end(activeCall.id).catch(() => {});
+              setActiveCall(null);
+            }
+            setActiveJoinData(null);
+            setView(user ? 'hub' : 'hub');
+            if (user) {
+              void loadStudioData(user);
+            }
+          }}
+        />
+      ) : view === 'chat' && user ? (
+        <ChatView
+          currentUser={user}
+          users={users}
+          conversations={conversations}
+          activeConversationId={activeConversationId}
+          presenceMap={presenceMap}
+          onSelectConversation={(id) => setActiveConversationId(id)}
+          onSelectPerson={(personId) => void handleOpenChat(personId)}
+          onStartDirectCall={(person, callType, convId) =>
+            void handleStartDirectCall(person, callType, convId)
+          }
+          onConversationsChanged={() => void loadStudioData(user)}
+          onBack={() => {
+            setView('hub');
+            void loadStudioData(user);
+          }}
+          onOpenSearch={() => setSearchOpen(true)}
+          onNewMeeting={() => setNewMeetingOpen(true)}
+          onNewGroup={() => setNewGroupOpen(true)}
+          onOpenSettings={() => setSettingsOpen(true)}
+        />
+      ) : user ? (
+        <HomeHub
+          currentUser={user}
+          users={users}
+          conversations={conversations}
+          meetings={meetings}
+          presenceMap={presenceMap}
+          onOpenChat={(pId, cId) => void handleOpenChat(pId, cId)}
+          onStartDirectCall={(person, callType) => void handleStartDirectCall(person, callType)}
+          onOpenSearch={() => setSearchOpen(true)}
+          onNewMeeting={() => setNewMeetingOpen(true)}
+          onNewGroup={() => setNewGroupOpen(true)}
+          onJoinByCode={(code) => void handleJoinByCode(code)}
+          onJoinMeeting={(id) => void handleJoinMeeting(id)}
+          onDownloadIcs={(m) => void handleDownloadIcs(m)}
+          onSyncCalendar={(m) => void handleSyncCalendar(m)}
+          onOpenSettings={() => setSettingsOpen(true)}
+        />
+      ) : null}
 
-            {workspaces.length > 0 && (
-              <label style={{ display: 'grid', gap: 5, fontSize: 13, fontWeight: 500 }}>
-                Active Workspace
-                <select
-                  value={activeWorkspaceId ?? ''}
-                  onChange={(e) => {
-                    const wsId = e.target.value;
-                    setActiveWorkspaceId(wsId);
-                    workspacesApi.members(wsId).then(setMembers).catch(() => {});
-                  }}
-                  style={{ padding: '9px 12px', borderRadius: 10, border: '1px solid var(--border-subtle)' }}
+      {user && (
+        <CommandPalette
+          isOpen={searchOpen}
+          onClose={() => setSearchOpen(false)}
+          users={users}
+          meetings={meetings}
+          presenceMap={presenceMap}
+          onSelectUser={(u) => void handleOpenChat(u.id)}
+          onJoinMeeting={(id) => void handleJoinMeeting(id)}
+          onOpenConversation={(cid) => void handleOpenChat(undefined, cid)}
+          onNewMeeting={() => setNewMeetingOpen(true)}
+          onNewGroup={() => setNewGroupOpen(true)}
+        />
+      )}
+
+      {user && (
+        <SettingsModal
+          open={settingsOpen}
+          user={user}
+          workspaces={workspaces}
+          activeWorkspaceId={activeWorkspaceId}
+          myPresence={myPresence}
+          soundEnabled={soundEnabled}
+          onClose={() => setSettingsOpen(false)}
+          onUserUpdated={(u) => setUser(u)}
+          onPresenceChange={(s) => void handlePresenceChange(s)}
+          onToggleSound={handleToggleSound}
+          onWorkspacesChanged={(nextList, selectId) => {
+            setWorkspaces(nextList);
+            if (selectId) setActiveWorkspaceId(selectId);
+          }}
+          onLogout={() => void handleLogout()}
+        />
+      )}
+
+      {/* New Meeting Modal */}
+      {newMeetingOpen && (
+        <dialog open className="studio-dialog" onClose={() => setNewMeetingOpen(false)}>
+          <div style={modalOverlayStyle}>
+            <form onSubmit={handleCreateMeeting} style={modalCardStyle}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <h2 style={{ margin: 0, fontSize: 17 }}>New Studio Meeting</h2>
+                <button
+                  type="button"
+                  className="icon-circle-btn"
+                  onClick={() => setNewMeetingOpen(false)}
                 >
-                  {workspaces.map((w) => (
-                    <option key={w.workspace.id} value={w.workspace.id}>
-                      {w.workspace.name} ({w.role})
-                    </option>
-                  ))}
-                </select>
+                  <X size={15} />
+                </button>
+              </div>
+              <label style={{ display: 'grid', gap: 6, fontSize: 13, fontWeight: 500 }}>
+                Meeting Title
+                <input
+                  type="text"
+                  autoFocus
+                  value={newMeetingTitle}
+                  onChange={(e) => setNewMeetingTitle(e.target.value)}
+                  placeholder="Design Sync"
+                  style={modalInputStyle}
+                />
               </label>
-            )}
 
-            <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 8 }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                <label style={{ display: 'grid', gap: 4, fontSize: 12.5, fontWeight: 500 }}>
+                  Type
+                  <select
+                    value={newMeetingType}
+                    onChange={(e) => setNewMeetingType(e.target.value as MeetingType)}
+                    style={modalInputStyle}
+                  >
+                    <option value="instant">Instant (Join now)</option>
+                    <option value="scheduled">Scheduled</option>
+                    <option value="recurring">Recurring</option>
+                  </select>
+                </label>
+                {newMeetingType !== 'instant' && (
+                  <label style={{ display: 'grid', gap: 4, fontSize: 12.5, fontWeight: 500 }}>
+                    Start Time
+                    <input
+                      type="datetime-local"
+                      value={newMeetingStart}
+                      onChange={(e) => setNewMeetingStart(e.target.value)}
+                      style={modalInputStyle}
+                    />
+                  </label>
+                )}
+              </div>
+
+              {newMeetingType === 'recurring' && (
+                <label style={{ display: 'grid', gap: 4, fontSize: 12.5, fontWeight: 500 }}>
+                  Recurrence Rule (RRULE)
+                  <select
+                    value={newMeetingRrule}
+                    onChange={(e) => setNewMeetingRrule(e.target.value)}
+                    style={modalInputStyle}
+                  >
+                    <option value="FREQ=WEEKLY;COUNT=5">Weekly (5 occurrences)</option>
+                    <option value="FREQ=DAILY;COUNT=5">Daily (5 occurrences)</option>
+                    <option value="FREQ=MONTHLY;COUNT=3">Monthly (3 occurrences)</option>
+                  </select>
+                </label>
+              )}
+
               <button
                 type="button"
                 className="pill-btn"
-                onClick={() => void handleLogout()}
-                style={{ color: 'var(--danger)' }}
+                style={{ justifyContent: 'center', fontSize: 12 }}
+                onClick={() => setShowMeetingOptions((p) => !p)}
               >
-                Sign Out
+                {showMeetingOptions ? 'Hide Security & Policy Options' : 'Security & Policy Options'}
               </button>
-              <button type="submit" className="pill-btn pill-btn-primary">
-                Save Changes
-              </button>
-            </div>
-          </form>
-        </div>
-      </dialog>
 
-      {/* New Meeting Modal */}
-      <dialog ref={newMeetingDialogRef} aria-labelledby="new-meeting-title">
-        <form onSubmit={handleCreateMeetingSubmit} style={{ padding: 22, display: 'grid', gap: 14 }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <h1 id="new-meeting-title" style={{ margin: 0, fontSize: 18, fontWeight: 700 }}>
-              Start Studio Meeting
-            </h1>
-            <button
-              type="button"
-              className="icon-circle-btn"
-              onClick={() => setNewMeetingOpen(false)}
-              aria-label="Close"
-            >
-              <X size={15} />
-            </button>
-          </div>
-
-          <label style={{ display: 'grid', gap: 5, fontSize: 13, fontWeight: 500 }}>
-            Meeting Title
-            <input
-              type="text"
-              required
-              value={meetingTitleInput}
-              onChange={(e) => setMeetingTitleInput(e.target.value)}
-              style={{ padding: '9px 12px', borderRadius: 10, border: '1px solid var(--border-subtle)' }}
-            />
-          </label>
-
-          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-            <button type="button" className="pill-btn" onClick={() => setNewMeetingOpen(false)}>
-              Cancel
-            </button>
-            <button type="submit" className="pill-btn pill-btn-primary">
-              Launch Room
-            </button>
-          </div>
-        </form>
-      </dialog>
-
-      {/* New Group Chat Modal */}
-      <dialog ref={newGroupDialogRef} aria-labelledby="new-group-title">
-        <form onSubmit={handleCreateGroupSubmit} style={{ padding: 22, display: 'grid', gap: 14 }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <h1 id="new-group-title" style={{ margin: 0, fontSize: 18, fontWeight: 700 }}>
-              New Group Chat
-            </h1>
-            <button
-              type="button"
-              className="icon-circle-btn"
-              onClick={() => setNewGroupOpen(false)}
-              aria-label="Close"
-            >
-              <X size={15} />
-            </button>
-          </div>
-
-          <label style={{ display: 'grid', gap: 5, fontSize: 13, fontWeight: 500 }}>
-            Group Name
-            <input
-              type="text"
-              required
-              value={groupTitleInput}
-              onChange={(e) => setGroupTitleInput(e.target.value)}
-              placeholder="Design & Audio Sync"
-              style={{ padding: '9px 12px', borderRadius: 10, border: '1px solid var(--border-subtle)' }}
-            />
-          </label>
-
-          <fieldset style={{ border: '1px solid var(--border-subtle)', borderRadius: 10, padding: 10 }}>
-            <legend style={{ fontSize: 12, fontWeight: 600, padding: '0 6px' }}>Select Members</legend>
-            <div style={{ display: 'grid', gap: 6, maxHeight: 160, overflowY: 'auto' }}>
-              {teammates.map((t) => (
-                <label key={t.id} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13 }}>
+              {showMeetingOptions && (
+                <div style={{ display: 'grid', gap: 8, padding: 10, borderRadius: 12, background: 'var(--bg-sage-soft)' }}>
                   <input
-                    type="checkbox"
-                    checked={selectedGroupIds.includes(t.id)}
-                    onChange={(e) =>
-                      setSelectedGroupIds((prev) =>
-                        e.target.checked ? [...prev, t.id] : prev.filter((id) => id !== t.id)
-                      )
-                    }
+                    type="password"
+                    value={newMeetingPassword}
+                    onChange={(e) => setNewMeetingPassword(e.target.value)}
+                    placeholder="Optional passcode (min 4 chars)"
+                    style={modalInputStyle}
                   />
-                  {t.display_name}
-                </label>
-              ))}
-            </div>
-          </fieldset>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5 }}>
+                    <input
+                      type="checkbox"
+                      checked={newMeetingWaitingRoom}
+                      onChange={(e) => setNewMeetingWaitingRoom(e.target.checked)}
+                    />
+                    Enable Waiting Room
+                  </label>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5 }}>
+                    <input
+                      type="checkbox"
+                      checked={newMeetingMuteOnEntry}
+                      onChange={(e) => setNewMeetingMuteOnEntry(e.target.checked)}
+                    />
+                    Mute participants on entry
+                  </label>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5 }}>
+                    <input
+                      type="checkbox"
+                      checked={newMeetingAllowGuest}
+                      onChange={(e) => setNewMeetingAllowGuest(e.target.checked)}
+                    />
+                    Allow guests to join by code
+                  </label>
+                </div>
+              )}
 
-          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-            <button type="button" className="pill-btn" onClick={() => setNewGroupOpen(false)}>
-              Cancel
-            </button>
-            <button type="submit" className="pill-btn pill-btn-primary">
-              Create Group
-            </button>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+                <button type="button" className="pill-btn" onClick={() => setNewMeetingOpen(false)}>
+                  Cancel
+                </button>
+                <button type="submit" className="pill-btn pill-btn-primary">
+                  {newMeetingType === 'instant' ? 'Start & Join' : 'Schedule Meeting'}
+                </button>
+              </div>
+            </form>
           </div>
-        </form>
-      </dialog>
+        </dialog>
+      )}
+
+      {/* New Group Modal */}
+      {newGroupOpen && (
+        <dialog open className="studio-dialog" onClose={() => setNewGroupOpen(false)}>
+          <div style={modalOverlayStyle}>
+            <form onSubmit={handleCreateGroup} style={modalCardStyle}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <h2 style={{ margin: 0, fontSize: 17 }}>New Group Chat</h2>
+                <button
+                  type="button"
+                  className="icon-circle-btn"
+                  onClick={() => setNewGroupOpen(false)}
+                >
+                  <X size={15} />
+                </button>
+              </div>
+              <label style={{ display: 'grid', gap: 6, fontSize: 13, fontWeight: 500 }}>
+                Group Name
+                <input
+                  type="text"
+                  required
+                  autoFocus
+                  value={newGroupTitle}
+                  onChange={(e) => setNewGroupTitle(e.target.value)}
+                  placeholder="Product Squad"
+                  style={modalInputStyle}
+                />
+              </label>
+              <div style={{ display: 'grid', gap: 6, maxHeight: 170, overflowY: 'auto' }}>
+                <span style={{ fontSize: 12.5, fontWeight: 600 }}>Invite Members</span>
+                {users
+                  .filter((u) => u.id !== user?.id)
+                  .map((u) => {
+                    const checked = selectedGroupMemberIds.includes(u.id);
+                    return (
+                      <label key={u.id} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13 }}>
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={(e) => {
+                            if (e.target.checked) {
+                              setSelectedGroupMemberIds((prev) => [...prev, u.id]);
+                            } else {
+                              setSelectedGroupMemberIds((prev) => prev.filter((id) => id !== u.id));
+                            }
+                          }}
+                        />
+                        {u.display_name}
+                      </label>
+                    );
+                  })}
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+                <button type="button" className="pill-btn" onClick={() => setNewGroupOpen(false)}>
+                  Cancel
+                </button>
+                <button type="submit" className="pill-btn pill-btn-primary">
+                  Create Group
+                </button>
+              </div>
+            </form>
+          </div>
+        </dialog>
+      )}
     </>
   );
 }
 
-export default App;
+const modalOverlayStyle: React.CSSProperties = {
+  position: 'fixed',
+  inset: 0,
+  background: 'rgba(17, 24, 20, 0.35)',
+  backdropFilter: 'blur(4px)',
+  display: 'grid',
+  placeItems: 'center',
+  zIndex: 60,
+  padding: 16,
+};
+
+const modalCardStyle: React.CSSProperties = {
+  width: '100%',
+  maxWidth: 420,
+  background: '#ffffff',
+  borderRadius: 20,
+  border: '1px solid var(--border-subtle)',
+  boxShadow: 'var(--shadow-card)',
+  padding: 22,
+  display: 'grid',
+  gap: 14,
+};
+
+const modalInputStyle: React.CSSProperties = {
+  padding: '9px 12px',
+  borderRadius: 12,
+  border: '1px solid var(--border-subtle)',
+  fontSize: 13.5,
+  background: '#ffffff',
+};

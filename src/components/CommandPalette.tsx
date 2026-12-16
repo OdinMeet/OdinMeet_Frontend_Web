@@ -1,174 +1,154 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { FileText, MessageSquare, Search, Users, Video, X } from 'lucide-react';
-import { meetingsApi, usersApi } from '../lib/api';
-import type { AttachmentInfo, Meeting, UserProfile } from '../types/api';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  FileText,
+  MessageSquare,
+  Search,
+  Users,
+  Video,
+  X,
+} from 'lucide-react';
+import { conversationsApi } from '../lib/api';
+import type { ChatMessage, Meeting, PresenceStatus, UserProfile } from '../types/api';
 import { Avatar } from './Avatar';
 
-interface SharedFileItem {
-  attachment: AttachmentInfo;
-  conversationId: string;
-  conversationTitle: string;
-}
-
 interface CommandPaletteProps {
-  open: boolean;
+  isOpen: boolean;
   onClose: () => void;
-  knownUsers: UserProfile[];
+  users: UserProfile[];
   meetings: Meeting[];
-  sharedFiles: SharedFileItem[];
+  presenceMap: Record<string, PresenceStatus | string>;
   onSelectUser: (user: UserProfile) => void;
-  onJoinMeeting: (meeting: Meeting) => void;
-  onOpenFile: (item: SharedFileItem) => void;
-  onOpenNewMeeting: () => void;
-  onOpenNewGroup: () => void;
+  onJoinMeeting: (meetingId: string) => void;
+  onOpenConversation: (conversationId: string) => void;
+  onNewMeeting: () => void;
+  onNewGroup: () => void;
 }
 
 export const CommandPalette: React.FC<CommandPaletteProps> = ({
-  open,
+  isOpen,
   onClose,
-  knownUsers,
+  users,
   meetings,
-  sharedFiles,
+  presenceMap,
   onSelectUser,
   onJoinMeeting,
-  onOpenFile,
-  onOpenNewMeeting,
-  onOpenNewGroup,
+  onOpenConversation,
+  onNewMeeting,
+  onNewGroup,
 }) => {
-  const dialogRef = useRef<HTMLDialogElement>(null);
   const [query, setQuery] = useState('');
-  const [remoteUsers, setRemoteUsers] = useState<UserProfile[]>([]);
-  const [codeMatch, setCodeMatch] = useState<Meeting | null>(null);
-  const [searching, setSearching] = useState(false);
+  const [activeTab, setActiveTab] = useState<'all' | 'people' | 'meetings' | 'messages'>('all');
+  const [messageHits, setMessageHits] = useState<ChatMessage[]>([]);
+  const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog) return;
-    if (open) {
-      if (!dialog.open) {
-        dialog.showModal();
-      }
+    if (isOpen) {
       setQuery('');
-      setRemoteUsers([]);
-      setCodeMatch(null);
-    } else if (dialog.open) {
-      dialog.close();
+      setActiveTab('all');
+      setMessageHits([]);
+      setTimeout(() => inputRef.current?.focus(), 20);
     }
-  }, [open]);
-
-  // Light-dismiss fallback for browsers without <dialog closedby="any">
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog) return;
-    let pressedOutside = false;
-    const isOutside = (e: PointerEvent) => {
-      const r = dialog.getBoundingClientRect();
-      return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
-    };
-    const onDown = (e: PointerEvent) => {
-      pressedOutside = isOutside(e);
-    };
-    const onUp = (e: PointerEvent) => {
-      if (pressedOutside && isOutside(e)) onClose();
-    };
-    const onCancel = (e: Event) => {
-      e.preventDefault();
-      onClose();
-    };
-    dialog.addEventListener('pointerdown', onDown);
-    dialog.addEventListener('pointerup', onUp);
-    dialog.addEventListener('cancel', onCancel);
-    return () => {
-      dialog.removeEventListener('pointerdown', onDown);
-      dialog.removeEventListener('pointerup', onUp);
-      dialog.removeEventListener('cancel', onCancel);
-    };
-  }, [onClose]);
+  }, [isOpen]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!isOpen) return;
     const trimmed = query.trim();
-    if (!trimmed) {
-      setRemoteUsers([]);
-      setCodeMatch(null);
+    if (trimmed.length < 2) {
+      setMessageHits([]);
       return;
     }
-
-    const timer = window.setTimeout(async () => {
-      setSearching(true);
-      try {
-        const [usersRes, meetingRes] = await Promise.allSettled([
-          usersApi.search(trimmed),
-          trimmed.length >= 4 ? meetingsApi.getByCode(trimmed) : Promise.reject(new Error('short')),
-        ]);
-        if (usersRes.status === 'fulfilled') {
-          setRemoteUsers(usersRes.value);
-        }
-        if (meetingRes.status === 'fulfilled') {
-          setCodeMatch(meetingRes.value);
-        } else {
-          setCodeMatch(null);
-        }
-      } finally {
-        setSearching(false);
-      }
+    const timer = window.setTimeout(() => {
+      conversationsApi
+        .searchGlobalMessages(trimmed, 8)
+        .then((hits) => setMessageHits(hits))
+        .catch(() => setMessageHits([]));
     }, 220);
-
     return () => window.clearTimeout(timer);
-  }, [open, query]);
+  }, [isOpen, query]);
 
-  const qLower = query.trim().toLowerCase();
-  const mergedUsers = (remoteUsers.length > 0 ? remoteUsers : knownUsers).filter((u) => {
-    const name = u.display_name.trim();
-    if (/^v1(\b|[\s#_-]*\d*)$/i.test(name) || /^verify\s+(one|two|three|\d+)/i.test(name)) {
-      return false;
-    }
-    return !qLower
-      ? true
-      : u.display_name.toLowerCase().includes(qLower) || u.email.toLowerCase().includes(qLower);
-  });
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, onClose]);
 
-  const filteredMeetings = [
-    ...(codeMatch ? [codeMatch] : []),
-    ...meetings.filter((m) => m.id !== codeMatch?.id),
-  ].filter((m) =>
-    !qLower
-      ? true
-      : m.title.toLowerCase().includes(qLower) || m.join_code.toLowerCase().includes(qLower)
-  );
+  const q = query.trim().toLowerCase();
 
-  const filteredFiles = sharedFiles.filter((f) =>
-    !qLower ? true : f.attachment.file_name.toLowerCase().includes(qLower)
-  );
+  const filteredUsers = useMemo(() => {
+    if (!q) return users.slice(0, 6);
+    return users.filter(
+      (u) =>
+        u.display_name.toLowerCase().includes(q) ||
+        u.email.toLowerCase().includes(q)
+    );
+  }, [users, q]);
+
+  const filteredMeetings = useMemo(() => {
+    if (!q) return meetings.slice(0, 5);
+    return meetings.filter(
+      (m) =>
+        m.title.toLowerCase().includes(q) ||
+        m.join_code.toLowerCase().includes(q)
+    );
+  }, [meetings, q]);
+
+  if (!isOpen) return null;
 
   return (
-    <dialog
-      ref={dialogRef}
-      aria-labelledby="cmd-palette-title"
-      {...({ closedby: 'any' } as Record<string, unknown>)}
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Search command palette"
+      onClick={onClose}
+      style={{
+        position: 'fixed',
+        inset: 0,
+        zIndex: 50,
+        background: 'rgba(17, 24, 20, 0.35)',
+        backdropFilter: 'blur(6px)',
+        display: 'flex',
+        alignItems: 'flex-start',
+        justifyContent: 'center',
+        paddingTop: '11vh',
+        paddingLeft: 16,
+        paddingRight: 16,
+      }}
     >
-      <div style={{ display: 'flex', flexDirection: 'column', maxHeight: '76vh' }}>
-        <h1 id="cmd-palette-title" className="visually-hidden">
-          Search people, meetings, and shared files
-        </h1>
-
+      <div
+        onClick={(e) => e.stopPropagation()}
+        style={{
+          width: '100%',
+          maxWidth: 580,
+          background: '#ffffff',
+          borderRadius: 20,
+          border: '1px solid var(--border-subtle)',
+          boxShadow: 'var(--shadow-card)',
+          overflow: 'hidden',
+        }}
+      >
+        {/* Top Search Input */}
         <div
           style={{
             display: 'flex',
             alignItems: 'center',
             gap: 10,
-            padding: '14px 18px',
+            padding: '14px 16px',
             borderBottom: '1px solid var(--border-subtle)',
           }}
         >
           <Search size={18} style={{ color: 'var(--text-secondary)', flexShrink: 0 }} />
           <input
-            type="search"
+            ref={inputRef}
+            type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search people, meeting titles or join codes, and shared files..."
-            aria-label="Search people, meetings, and shared files"
-            autoFocus
+            placeholder="Search teammates, meetings, join codes, or chat messages..."
+            aria-label="Search teammates, meetings, or messages"
             style={{
               flex: 1,
               border: 'none',
@@ -178,242 +158,257 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
               color: 'var(--text-primary)',
             }}
           />
-          {searching && (
-            <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>Searching…</span>
-          )}
           <button
             type="button"
-            className="icon-circle-btn"
             onClick={onClose}
             aria-label="Close search"
-            style={{ width: 30, height: 30 }}
+            style={{
+              width: 28,
+              height: 28,
+              borderRadius: 9999,
+              border: '1px solid var(--border-subtle)',
+              background: 'var(--bg-sage-soft)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              cursor: 'pointer',
+              color: 'var(--text-secondary)',
+            }}
           >
-            <X size={15} />
+            <X size={14} />
           </button>
         </div>
 
-        <div style={{ overflowY: 'auto', padding: '12px 14px', display: 'grid', gap: 16 }}>
-          {/* Quick Actions */}
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            <button
-              type="button"
-              className="pill-btn pill-btn-primary"
-              onClick={() => {
-                onClose();
-                onOpenNewMeeting();
-              }}
-            >
-              <Video size={14} /> New Video Meeting
-            </button>
-            <button
-              type="button"
-              className="pill-btn"
-              onClick={() => {
-                onClose();
-                onOpenNewGroup();
-              }}
-            >
-              <Users size={14} /> New Group Chat
-            </button>
-          </div>
+        {/* Category Tabs */}
+        <div
+          style={{
+            display: 'flex',
+            gap: 6,
+            padding: '10px 16px',
+            borderBottom: '1px solid var(--border-subtle)',
+            background: 'var(--bg-sage-soft)',
+          }}
+        >
+          {(['all', 'people', 'meetings', 'messages'] as const).map((tab) => {
+            const active = activeTab === tab;
+            return (
+              <button
+                key={tab}
+                type="button"
+                onClick={() => setActiveTab(tab)}
+                style={{
+                  padding: '5px 12px',
+                  borderRadius: 9999,
+                  border: '1px solid',
+                  borderColor: active ? '#065F2A' : 'var(--border-subtle)',
+                  background: active ? '#065F2A' : '#ffffff',
+                  color: active ? '#ffffff' : 'var(--text-secondary)',
+                  fontSize: 12.5,
+                  fontWeight: 500,
+                  cursor: 'pointer',
+                  textTransform: 'capitalize',
+                }}
+              >
+                {tab}
+              </button>
+            );
+          })}
+        </div>
 
-          {/* People */}
-          <section>
-            <div
-              style={{
-                fontSize: 11,
-                fontWeight: 600,
-                textTransform: 'uppercase',
-                letterSpacing: '0.06em',
-                color: 'var(--text-muted)',
-                marginBottom: 6,
-                paddingLeft: 6,
-              }}
-            >
-              People ({mergedUsers.length})
-            </div>
-            {mergedUsers.length === 0 ? (
-              <p style={{ margin: '4px 6px', fontSize: 13, color: 'var(--text-muted)' }}>
-                No matching teammates found.
-              </p>
-            ) : (
-              <div style={{ display: 'grid', gap: 4 }}>
-                {mergedUsers.slice(0, 6).map((u) => (
-                  <button
-                    key={u.id}
-                    type="button"
-                    onClick={() => {
-                      onSelectUser(u);
-                      onClose();
-                    }}
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: 12,
-                      padding: '8px 10px',
-                      borderRadius: 10,
-                      border: 'none',
-                      background: 'transparent',
-                      cursor: 'pointer',
-                      textAlign: 'left',
-                      width: '100%',
-                    }}
-                    onMouseEnter={(e) => (e.currentTarget.style.background = 'var(--bg-sage-soft)')}
-                    onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
-                  >
-                    <Avatar
-                      name={u.display_name}
-                      avatarUrl={u.avatar_url}
-                      size={34}
-                      online={u.status === 'active'}
-                    />
-                    <div style={{ flex: 1, minWidth: 0 }}>
-                      <div style={{ fontSize: 14, fontWeight: 600, color: 'var(--text-primary)' }}>
-                        {u.display_name}
+        {/* Results */}
+        <div style={{ maxHeight: 370, overflowY: 'auto', padding: 10 }}>
+          {(activeTab === 'all' || activeTab === 'people') && (
+            <div style={{ marginBottom: 10 }}>
+              <div style={sectionHeaderStyle}>People</div>
+              {filteredUsers.length === 0 ? (
+                <div style={emptyHintStyle}>No matching teammates found.</div>
+              ) : (
+                filteredUsers.map((u) => {
+                  const presence = presenceMap[u.id];
+                  const isOnline = presence ? presence !== 'offline' : u.status === 'active';
+                  return (
+                    <button
+                      key={u.id}
+                      type="button"
+                      onClick={() => {
+                        onSelectUser(u);
+                        onClose();
+                      }}
+                      style={resultRowStyle}
+                    >
+                      <Avatar name={u.display_name} avatarUrl={u.avatar_url} size={32} online={isOnline} />
+                      <div style={{ flex: 1, textAlign: 'left', minWidth: 0 }}>
+                        <div style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--text-primary)' }}>
+                          {u.display_name}
+                        </div>
+                        <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+                          {u.email}
+                        </div>
                       </div>
-                      <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>{u.email}</div>
-                    </div>
-                    <MessageSquare size={15} style={{ color: 'var(--accent-green)' }} />
-                  </button>
-                ))}
-              </div>
-            )}
-          </section>
-
-          {/* Meetings */}
-          <section>
-            <div
-              style={{
-                fontSize: 11,
-                fontWeight: 600,
-                textTransform: 'uppercase',
-                letterSpacing: '0.06em',
-                color: 'var(--text-muted)',
-                marginBottom: 6,
-                paddingLeft: 6,
-              }}
-            >
-              Meetings ({filteredMeetings.length})
+                      <span style={{ fontSize: 11.5, color: 'var(--accent-green)', fontWeight: 500 }}>
+                        Open Chat
+                      </span>
+                    </button>
+                  );
+                })
+              )}
             </div>
-            {filteredMeetings.length === 0 ? (
-              <p style={{ margin: '4px 6px', fontSize: 13, color: 'var(--text-muted)' }}>
-                Type a meeting title or join code to look up a room.
-              </p>
-            ) : (
-              <div style={{ display: 'grid', gap: 4 }}>
-                {filteredMeetings.slice(0, 5).map((m) => (
+          )}
+
+          {(activeTab === 'all' || activeTab === 'meetings') && (
+            <div style={{ marginBottom: 10 }}>
+              <div style={sectionHeaderStyle}>Meetings & Join Codes</div>
+              {filteredMeetings.length === 0 ? (
+                <div style={emptyHintStyle}>No matching meetings.</div>
+              ) : (
+                filteredMeetings.map((m) => (
                   <button
                     key={m.id}
                     type="button"
                     onClick={() => {
-                      onJoinMeeting(m);
+                      onJoinMeeting(m.id);
                       onClose();
                     }}
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: 12,
-                      padding: '8px 10px',
-                      borderRadius: 10,
-                      border: 'none',
-                      background: 'transparent',
-                      cursor: 'pointer',
-                      textAlign: 'left',
-                      width: '100%',
-                    }}
-                    onMouseEnter={(e) => (e.currentTarget.style.background = 'var(--bg-sage-soft)')}
-                    onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
+                    style={resultRowStyle}
                   >
-                    <span
-                      style={{
-                        width: 34,
-                        height: 34,
-                        borderRadius: 10,
-                        background: 'var(--accent-green-light)',
-                        color: 'var(--accent-green)',
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                      }}
-                    >
-                      <Video size={16} />
+                    <span style={iconBoxStyle}>
+                      <Video size={15} />
                     </span>
-                    <div style={{ flex: 1, minWidth: 0 }}>
-                      <div style={{ fontSize: 14, fontWeight: 600, color: 'var(--text-primary)' }}>
-                        {m.title}
-                      </div>
+                    <div style={{ flex: 1, textAlign: 'left', minWidth: 0 }}>
+                      <div style={{ fontSize: 13.5, fontWeight: 600 }}>{m.title}</div>
                       <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
                         Code: {m.join_code} • {m.status}
                       </div>
                     </div>
-                    <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--accent-green)' }}>
-                      Join →
+                    <span style={{ fontSize: 11.5, color: 'var(--accent-green)', fontWeight: 600 }}>
+                      Join
                     </span>
                   </button>
-                ))}
-              </div>
-            )}
-          </section>
+                ))
+              )}
+            </div>
+          )}
 
-          {/* Shared Files */}
-          {filteredFiles.length > 0 && (
-            <section>
-              <div
-                style={{
-                  fontSize: 11,
-                  fontWeight: 600,
-                  textTransform: 'uppercase',
-                  letterSpacing: '0.06em',
-                  color: 'var(--text-muted)',
-                  marginBottom: 6,
-                  paddingLeft: 6,
-                }}
-              >
-                Shared Files ({filteredFiles.length})
-              </div>
-              <div style={{ display: 'grid', gap: 4 }}>
-                {filteredFiles.slice(0, 5).map((item) => (
+          {(activeTab === 'all' || activeTab === 'messages') && (
+            <div style={{ marginBottom: 10 }}>
+              <div style={sectionHeaderStyle}>Messages</div>
+              {q.length < 2 ? (
+                <div style={emptyHintStyle}>Type at least 2 characters to search messages.</div>
+              ) : messageHits.length === 0 ? (
+                <div style={emptyHintStyle}>No matching messages found.</div>
+              ) : (
+                messageHits.map((msg) => (
                   <button
-                    key={item.attachment.id}
+                    key={msg.id}
                     type="button"
                     onClick={() => {
-                      onOpenFile(item);
+                      onOpenConversation(msg.conversation_id);
                       onClose();
                     }}
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: 12,
-                      padding: '8px 10px',
-                      borderRadius: 10,
-                      border: 'none',
-                      background: 'transparent',
-                      cursor: 'pointer',
-                      textAlign: 'left',
-                      width: '100%',
-                    }}
-                    onMouseEnter={(e) => (e.currentTarget.style.background = 'var(--bg-sage-soft)')}
-                    onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
+                    style={resultRowStyle}
                   >
-                    <FileText size={16} style={{ color: 'var(--accent-green)' }} />
-                    <div style={{ flex: 1, minWidth: 0 }}>
-                      <div style={{ fontSize: 14, fontWeight: 500, color: 'var(--text-primary)' }}>
-                        {item.attachment.file_name}
+                    <span style={iconBoxStyle}>
+                      <MessageSquare size={15} />
+                    </span>
+                    <div style={{ flex: 1, textAlign: 'left', minWidth: 0 }}>
+                      <div
+                        style={{
+                          fontSize: 13,
+                          fontWeight: 500,
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        {msg.body}
                       </div>
-                      <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
-                        in {item.conversationTitle}
+                      <div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
+                        {new Date(msg.created_at).toLocaleString()}
                       </div>
                     </div>
-                    <span style={{ fontSize: 12, color: 'var(--accent-green)', fontWeight: 600 }}>
-                      Open
-                    </span>
+                    <FileText size={13} style={{ color: 'var(--text-muted)' }} />
                   </button>
-                ))}
-              </div>
-            </section>
+                ))
+              )}
+            </div>
+          )}
+
+          {activeTab === 'all' && (
+            <div>
+              <div style={sectionHeaderStyle}>Quick Actions</div>
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onNewMeeting();
+                }}
+                style={resultRowStyle}
+              >
+                <span style={iconBoxStyle}>
+                  <Video size={15} />
+                </span>
+                <div style={{ flex: 1, textAlign: 'left', fontSize: 13.5, fontWeight: 500 }}>
+                  Start an Instant Meeting
+                </div>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onNewGroup();
+                }}
+                style={resultRowStyle}
+              >
+                <span style={iconBoxStyle}>
+                  <Users size={15} />
+                </span>
+                <div style={{ flex: 1, textAlign: 'left', fontSize: 13.5, fontWeight: 500 }}>
+                  Create a Group Chat
+                </div>
+              </button>
+            </div>
           )}
         </div>
       </div>
-    </dialog>
+    </div>
   );
+};
+
+const sectionHeaderStyle: React.CSSProperties = {
+  fontSize: 11,
+  fontWeight: 700,
+  textTransform: 'uppercase',
+  letterSpacing: '0.06em',
+  color: 'var(--text-muted)',
+  padding: '6px 10px 4px',
+};
+
+const emptyHintStyle: React.CSSProperties = {
+  fontSize: 12.5,
+  color: 'var(--text-muted)',
+  padding: '6px 10px',
+};
+
+const resultRowStyle: React.CSSProperties = {
+  width: '100%',
+  display: 'flex',
+  alignItems: 'center',
+  gap: 10,
+  padding: '8px 10px',
+  borderRadius: 12,
+  border: 'none',
+  background: 'transparent',
+  cursor: 'pointer',
+};
+
+const iconBoxStyle: React.CSSProperties = {
+  width: 32,
+  height: 32,
+  borderRadius: 10,
+  background: 'var(--bg-sage-soft)',
+  color: 'var(--accent-green)',
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  flexShrink: 0,
 };

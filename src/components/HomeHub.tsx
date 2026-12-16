@@ -1,60 +1,131 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
-  ArrowRight,
+  Calendar,
   ChevronDown,
   ChevronUp,
-  MessageSquare,
-  Pointer,
+  Download,
+  MessageSquarePlus,
+  Phone,
+  Search,
   Settings,
-  Volume2,
-  VolumeX,
+  Users,
+  Video,
+  X,
 } from 'lucide-react';
-import type { ConversationSummary, UserProfile } from '../types/api';
-import { Avatar, getInitials } from './Avatar';
+import type { ConversationSummary, Meeting, PresenceStatus, UserProfile } from '../types/api';
+import { Avatar } from './Avatar';
 import { SpatialDial, type DialPerson } from './SpatialDial';
-import { detentAudio } from '../lib/audio';
 
 interface HomeHubProps {
-  me: UserProfile;
-  teammates: DialPerson[];
+  currentUser: UserProfile;
+  users: UserProfile[];
   conversations: ConversationSummary[];
-  onOpenChatWithPerson: (person: DialPerson) => void;
-  onOpenConversation: (conv: ConversationSummary) => void;
+  meetings: Meeting[];
+  presenceMap: Record<string, PresenceStatus | string>;
+  onOpenChat: (personId?: string, conversationId?: string) => void;
+  onStartDirectCall: (person: UserProfile, callType: 'audio' | 'video') => void;
   onOpenSearch: () => void;
+  onNewMeeting: () => void;
+  onNewGroup: () => void;
+  onJoinByCode: (code: string) => void;
+  onJoinMeeting: (meetingId: string) => void;
+  onDownloadIcs: (meeting: Meeting) => void;
+  onSyncCalendar: (meeting: Meeting) => void;
   onOpenSettings: () => void;
 }
 
+const PRESENCE_LABEL: Record<string, string> = {
+  online: 'Online',
+  away: 'Away',
+  busy: 'Busy',
+  dnd: 'Do Not Disturb',
+  offline: 'Offline',
+};
+
 export const HomeHub: React.FC<HomeHubProps> = ({
-  me,
-  teammates,
+  currentUser,
+  users,
   conversations,
-  onOpenChatWithPerson,
-  onOpenConversation,
+  meetings,
+  presenceMap,
+  onOpenChat,
+  onStartDirectCall,
   onOpenSearch,
+  onNewMeeting,
+  onNewGroup,
+  onJoinByCode,
+  onJoinMeeting,
+  onDownloadIcs,
+  onSyncCalendar,
   onOpenSettings,
 }) => {
+  const [unreadExpanded, setUnreadExpanded] = useState(false);
+  const [meetingsExpanded, setMeetingsExpanded] = useState(false);
+  const [focusedPerson, setFocusedPerson] = useState<DialPerson | null>(null);
   const [dialAngle, setDialAngle] = useState(0);
-  const [audioOn, setAudioOn] = useState(detentAudio.isEnabled());
-  const [focusedPerson, setFocusedPerson] = useState<DialPerson | null>(
-    teammates[0] ?? null
+  const [showJoinInput, setShowJoinInput] = useState(false);
+  const [codeDraft, setCodeDraft] = useState('');
+
+  const dialPeople: DialPerson[] = useMemo(() => {
+    const others = users.filter((u) => u.id !== currentUser.id);
+    if (others.length > 0) {
+      return others.map((u) => {
+        const presence = presenceMap[u.id];
+        const isOnline = presence ? presence !== 'offline' : u.status === 'active';
+        return {
+          id: u.id,
+          display_name: u.display_name,
+          email: u.email,
+          avatar_url: u.avatar_url,
+          role_label: 'Teammate',
+          online: isOnline,
+        };
+      });
+    }
+    return [
+      {
+        id: currentUser.id,
+        display_name: currentUser.display_name,
+        email: currentUser.email,
+        avatar_url: currentUser.avatar_url,
+        role_label: 'Studio Host',
+        online: true,
+      },
+    ];
+  }, [users, currentUser, presenceMap]);
+
+  const activePerson = focusedPerson || dialPeople[0] || null;
+  const activeUserObj = useMemo(
+    () => (activePerson ? users.find((u) => u.id === activePerson.id) || null : null),
+    [activePerson, users]
   );
-  const [unreadExpanded, setUnreadExpanded] = useState(true);
+  const activePresence = activePerson
+    ? PRESENCE_LABEL[presenceMap[activePerson.id] || ''] ||
+      (activePerson.online ? 'Online' : 'Offline')
+    : 'Offline';
 
-  const toggleAudio = () => {
-    const next = !audioOn;
-    setAudioOn(next);
-    detentAudio.setEnabled(next);
-    if (next) detentAudio.playDetentTick(1);
+  const unreadConversations = useMemo(
+    () => conversations.filter((c) => c.unread_count > 0),
+    [conversations]
+  );
+  const totalUnreadCount = useMemo(
+    () => unreadConversations.reduce((sum, c) => sum + c.unread_count, 0),
+    [unreadConversations]
+  );
+
+  const visibleMeetings = useMemo(
+    () => meetings.filter((m) => m.status === 'live' || m.status === 'scheduled').slice(0, 6),
+    [meetings]
+  );
+
+  const handleCodeSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = codeDraft.trim().toUpperCase();
+    if (!cleaned) return;
+    onJoinByCode(cleaned);
+    setCodeDraft('');
+    setShowJoinInput(false);
   };
-
-  const unreadList = conversations.filter((c) => (c.unread_count ?? 0) > 0);
-  const displayChats = unreadList.length > 0 ? unreadList : conversations.slice(0, 4);
-  const totalUnread = unreadList.reduce((acc, c) => acc + (c.unread_count ?? 0), 0);
-
-  const currentFocus =
-    focusedPerson && teammates.some((t) => t.id === focusedPerson.id)
-      ? focusedPerson
-      : teammates[0] ?? null;
 
   return (
     <div
@@ -63,59 +134,114 @@ export const HomeHub: React.FC<HomeHubProps> = ({
         minHeight: '100vh',
         display: 'flex',
         flexDirection: 'column',
-        padding: '18px 24px 28px',
       }}
     >
-      {/* Top Bar */}
+      {/* Top Minimal Header Bar */}
       <header
         style={{
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
+          padding: '16px 24px',
           gap: 12,
+          flexWrap: 'wrap',
         }}
       >
-        <button
-          type="button"
-          onClick={onOpenSettings}
-          aria-label="Open profile and studio settings"
-          style={{
-            background: 'transparent',
-            border: 'none',
-            padding: 0,
-            cursor: 'pointer',
-            borderRadius: '9999px',
-          }}
-        >
-          <Avatar
-            name={me.display_name}
-            avatarUrl={me.avatar_url}
-            size={40}
-            online={me.status === 'active'}
-          />
-        </button>
-
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <span
-            className="pill-btn"
-            style={{ cursor: 'default', fontVariantNumeric: 'tabular-nums' }}
-            aria-label={`Dial angle ${dialAngle} degrees`}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <div
+            style={{
+              width: 30,
+              height: 30,
+              borderRadius: 10,
+              background: '#065F2A',
+              color: '#ffffff',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
           >
+            <Video size={15} />
+          </div>
+          <span style={{ fontSize: 15, fontWeight: 700, letterSpacing: '-0.02em' }}>OdinMeet</span>
+        </div>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            className="pill-btn"
+            onClick={onOpenSearch}
+            aria-label="Search Command Palette"
+          >
+            <Search size={14} />
+            <span>Search</span>
+            <kbd
+              style={{
+                fontSize: 11,
+                padding: '1px 5px',
+                borderRadius: 5,
+                background: 'var(--bg-sage-soft)',
+                color: 'var(--text-secondary)',
+                border: '1px solid var(--border-subtle)',
+              }}
+            >
+              ⌘K
+            </kbd>
+          </button>
+
+          <button type="button" className="pill-btn" onClick={onNewMeeting}>
             <span
               style={{
                 width: 8,
                 height: 8,
-                borderRadius: '9999px',
+                borderRadius: 9999,
                 background: 'var(--online-dot)',
               }}
             />
-            {dialAngle}°
-          </span>
-
-          <button type="button" className="pill-btn" onClick={toggleAudio}>
-            {audioOn ? <Volume2 size={14} /> : <VolumeX size={14} />}
-            Click Audio {audioOn ? 'On' : 'Off'}
+            New Meeting
           </button>
+
+          <button type="button" className="pill-btn" onClick={onNewGroup}>
+            <Users size={14} />
+            New Group
+          </button>
+
+          {showJoinInput ? (
+            <form onSubmit={handleCodeSubmit} style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+              <input
+                type="text"
+                autoFocus
+                value={codeDraft}
+                onChange={(e) => setCodeDraft(e.target.value)}
+                placeholder="ABCD-1234"
+                aria-label="Enter meeting join code"
+                style={{
+                  width: 112,
+                  padding: '6px 10px',
+                  borderRadius: 9999,
+                  border: '1px solid var(--border-strong)',
+                  fontSize: 12.5,
+                  outline: 'none',
+                  textTransform: 'uppercase',
+                }}
+              />
+              <button type="submit" className="pill-btn pill-btn-primary">
+                Join
+              </button>
+              <button
+                type="button"
+                className="icon-circle-btn"
+                style={{ width: 30, height: 30 }}
+                onClick={() => setShowJoinInput(false)}
+                aria-label="Cancel join code"
+              >
+                <X size={13} />
+              </button>
+            </form>
+          ) : (
+            <button type="button" className="pill-btn" onClick={() => setShowJoinInput(true)}>
+              Join by Code
+            </button>
+          )}
 
           <button
             type="button"
@@ -123,27 +249,12 @@ export const HomeHub: React.FC<HomeHubProps> = ({
             onClick={onOpenSettings}
             aria-label="Settings"
           >
-            <Settings size={16} />
+            <Settings size={15} />
           </button>
         </div>
       </header>
 
-      {/* Top-Center Semi-Circular Teammate Dial */}
-      <div style={{ marginTop: -8 }}>
-        <SpatialDial
-          people={teammates}
-          variant="hero"
-          onInspect={(person, angle) => {
-            setFocusedPerson(person);
-            setDialAngle(angle);
-          }}
-          onAngleChange={setDialAngle}
-          onSelect={onOpenChatWithPerson}
-          onOpenSearch={onOpenSearch}
-        />
-      </div>
-
-      {/* Center Hero */}
+      {/* Main Centered Canvas */}
       <main
         style={{
           flex: 1,
@@ -151,293 +262,365 @@ export const HomeHub: React.FC<HomeHubProps> = ({
           flexDirection: 'column',
           alignItems: 'center',
           justifyContent: 'center',
-          textAlign: 'center',
-          maxWidth: 640,
-          margin: '8px auto 0',
+          padding: '12px 20px 44px',
+          gap: 18,
+          maxWidth: 780,
           width: '100%',
+          margin: '0 auto',
         }}
       >
-        <div
-          style={{
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: 8,
-            padding: '6px 14px',
-            borderRadius: '9999px',
-            background: 'rgba(255, 255, 255, 0.88)',
-            border: '1px solid var(--border-subtle)',
-            fontSize: 12.5,
-            color: 'var(--text-secondary)',
-            marginBottom: 16,
-          }}
-        >
-          <Pointer size={13} style={{ color: 'var(--accent-green)' }} />
-          <span>Drag, scroll, or use arrows to spin the dial • Hover to inspect • Click a teammate to start chatting</span>
+        <div style={{ textAlign: 'center' }}>
+          <h1
+            style={{
+              margin: 0,
+              fontSize: 28,
+              fontWeight: 700,
+              letterSpacing: '-0.025em',
+              color: 'var(--text-primary)',
+            }}
+          >
+            Start a Studio Chat or Meeting
+          </h1>
+          <p
+            style={{
+              margin: '6px 0 0',
+              fontSize: 13.5,
+              color: 'var(--text-secondary)',
+            }}
+          >
+            Spin the dial to focus a teammate, press ⌘K to search, or launch a live studio call.
+          </p>
         </div>
 
-        <h1
-          style={{
-            margin: '0 0 10px',
-            fontSize: 'clamp(28px, 4vw, 38px)',
-            fontWeight: 700,
-            letterSpacing: '-0.03em',
-            color: 'var(--text-primary)',
+        {/* Hero Spatial Dial */}
+        <SpatialDial
+          people={dialPeople}
+          activeId={activePerson?.id}
+          variant="hero"
+          onInspect={(person, angle) => {
+            setFocusedPerson(person);
+            setDialAngle(angle);
           }}
-        >
-          Connect with your studio in one spin
-        </h1>
-
-        <p
-          style={{
-            margin: '0 0 24px',
-            fontSize: 15,
-            lineHeight: 1.55,
-            color: 'var(--text-secondary)',
-            maxWidth: 520,
+          onSelect={(person) => {
+            if (person.id === currentUser.id) {
+              onOpenChat();
+            } else {
+              onOpenChat(person.id);
+            }
           }}
-        >
-          Rotate the top dial to browse online teammates by portrait or initials, or open the
-          central search hub to jump straight to a person, meeting, or shared file.
-        </p>
+          onOpenSearch={onOpenSearch}
+          onAngleChange={setDialAngle}
+        />
 
-        {/* Focused Teammate Preview Card */}
-        {currentFocus && (
+        {/* Focused Teammate Quick Action Card */}
+        {activePerson && (
           <div
             style={{
-              width: '100%',
-              maxWidth: 460,
-              background: 'var(--bg-surface)',
-              border: '1px solid var(--border-subtle)',
-              borderRadius: 'var(--radius-lg)',
-              boxShadow: 'var(--shadow-card)',
-              padding: '14px 18px',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'space-between',
               gap: 14,
-              textAlign: 'left',
-              marginBottom: 28,
+              padding: '10px 14px 10px 12px',
+              background: 'rgba(255, 255, 255, 0.92)',
+              border: '1px solid var(--border-subtle)',
+              borderRadius: 16,
+              boxShadow: 'var(--shadow-card)',
+              minWidth: 320,
+              maxWidth: 480,
+              width: '100%',
             }}
           >
-            <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
               <Avatar
-                name={currentFocus.display_name}
-                avatarUrl={currentFocus.avatar_url}
-                size={46}
+                name={activePerson.display_name}
+                avatarUrl={activePerson.avatar_url}
+                size={38}
+                online={activePerson.online}
               />
               <div style={{ minWidth: 0 }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                  <span style={{ fontSize: 15, fontWeight: 600, color: 'var(--text-primary)' }}>
-                    {currentFocus.display_name}
-                  </span>
-                  <span
-                    style={{
-                      fontSize: 10.5,
-                      fontWeight: 700,
-                      padding: '2px 6px',
-                      borderRadius: 6,
-                      background: 'var(--bg-sage-soft)',
-                      color: 'var(--text-secondary)',
-                    }}
-                  >
-                    {getInitials(currentFocus.display_name)}
-                  </span>
-                </div>
                 <div
                   style={{
-                    fontSize: 12.5,
-                    color: 'var(--text-secondary)',
-                    whiteSpace: 'nowrap',
+                    fontSize: 14,
+                    fontWeight: 600,
+                    color: 'var(--text-primary)',
                     overflow: 'hidden',
                     textOverflow: 'ellipsis',
+                    whiteSpace: 'nowrap',
                   }}
                 >
-                  {currentFocus.role_label || currentFocus.email || 'Studio Teammate'} • Online
+                  {activePerson.display_name}
+                </div>
+                <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+                  {activePresence} • Dial {dialAngle}°
                 </div>
               </div>
             </div>
 
-            <button
-              type="button"
-              className="pill-btn pill-btn-primary"
-              onClick={() => onOpenChatWithPerson(currentFocus)}
-              style={{ flexShrink: 0, padding: '9px 16px', fontWeight: 600 }}
-            >
-              Open Chat <ArrowRight size={14} />
-            </button>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              {activeUserObj && activeUserObj.id !== currentUser.id && (
+                <>
+                  <button
+                    type="button"
+                    className="icon-circle-btn"
+                    style={{ width: 32, height: 32 }}
+                    aria-label={`Audio call ${activeUserObj.display_name}`}
+                    onClick={() => onStartDirectCall(activeUserObj, 'audio')}
+                  >
+                    <Phone size={14} />
+                  </button>
+                  <button
+                    type="button"
+                    className="icon-circle-btn"
+                    style={{ width: 32, height: 32 }}
+                    aria-label={`Video call ${activeUserObj.display_name}`}
+                    onClick={() => onStartDirectCall(activeUserObj, 'video')}
+                  >
+                    <Video size={14} />
+                  </button>
+                </>
+              )}
+              <button
+                type="button"
+                className="pill-btn pill-btn-primary"
+                onClick={() =>
+                  activePerson.id === currentUser.id ? onOpenChat() : onOpenChat(activePerson.id)
+                }
+              >
+                <MessageSquarePlus size={14} />
+                Chat
+              </button>
+            </div>
           </div>
         )}
 
-        {/* Bottom Collapsible Unread Chats Stack */}
-        <section
-          aria-label="Unread Chats"
-          style={{ width: '100%', maxWidth: 460, textAlign: 'left' }}
+        {/* Collapsible Unread Chats + Upcoming/Live Meetings Row */}
+        <div
+          style={{
+            display: 'flex',
+            flexWrap: 'wrap',
+            justifyContent: 'center',
+            gap: 10,
+            marginTop: 4,
+          }}
         >
-          <div
+          <button
+            type="button"
+            className="pill-btn"
+            onClick={() => setUnreadExpanded((v) => !v)}
             style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              marginBottom: 10,
-              padding: '0 4px',
+              background: 'rgba(255, 255, 255, 0.94)',
+              padding: '8px 16px',
             }}
           >
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <MessageSquare size={15} style={{ color: 'var(--accent-green)' }} />
-              <span style={{ fontSize: 13.5, fontWeight: 600 }}>Unread Chats</span>
-              <span
-                style={{
-                  fontSize: 11,
-                  fontWeight: 700,
-                  padding: '2px 7px',
-                  borderRadius: 9999,
-                  background: '#E0F2FE',
-                  color: '#0369A1',
-                }}
-              >
-                {totalUnread || displayChats.length}
-              </span>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => setUnreadExpanded((prev) => !prev)}
+            <span style={{ fontWeight: 600 }}>Unread Chats</span>
+            <span
               style={{
                 display: 'inline-flex',
                 alignItems: 'center',
-                gap: 6,
-                background: 'transparent',
-                border: 'none',
-                fontSize: 12.5,
-                color: 'var(--text-secondary)',
-                cursor: 'pointer',
+                justifyContent: 'center',
+                minWidth: 20,
+                height: 20,
+                padding: '0 6px',
+                borderRadius: 9999,
+                background: totalUnreadCount > 0 ? '#065F2A' : 'var(--bg-sage-soft)',
+                color: totalUnreadCount > 0 ? '#ffffff' : 'var(--text-secondary)',
+                fontSize: 11.5,
+                fontWeight: 700,
               }}
             >
-              <span>{unreadExpanded ? 'Scroll up to reveal' : 'Show chats'}</span>
+              {totalUnreadCount}
+            </span>
+            {unreadExpanded ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
+          </button>
+
+          {visibleMeetings.length > 0 && (
+            <button
+              type="button"
+              className="pill-btn"
+              onClick={() => setMeetingsExpanded((v) => !v)}
+              style={{
+                background: 'rgba(255, 255, 255, 0.94)',
+                padding: '8px 16px',
+              }}
+            >
+              <Calendar size={14} />
+              <span style={{ fontWeight: 600 }}>Studio Meetings</span>
               <span
                 style={{
-                  width: 24,
-                  height: 24,
-                  borderRadius: '9999px',
-                  border: '1px solid var(--border-subtle)',
-                  background: '#ffffff',
                   display: 'inline-flex',
                   alignItems: 'center',
                   justifyContent: 'center',
+                  minWidth: 20,
+                  height: 20,
+                  padding: '0 6px',
+                  borderRadius: 9999,
+                  background: 'var(--bg-sage-soft)',
+                  color: 'var(--text-secondary)',
+                  fontSize: 11.5,
+                  fontWeight: 700,
                 }}
               >
-                {unreadExpanded ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+                {visibleMeetings.length}
               </span>
+              {meetingsExpanded ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
             </button>
-          </div>
+          )}
+        </div>
 
-          {unreadExpanded && (
-            <div style={{ display: 'grid', gap: 8 }}>
-              {displayChats.length === 0 ? (
-                <div
-                  style={{
-                    padding: '14px 16px',
-                    borderRadius: 14,
-                    background: 'rgba(255,255,255,0.8)',
-                    border: '1px solid var(--border-subtle)',
-                    fontSize: 13,
-                    color: 'var(--text-secondary)',
-                    textAlign: 'center',
-                  }}
-                >
-                  All caught up! Spin the dial above to start a conversation.
-                </div>
-              ) : (
-                displayChats.map((conv, idx) => {
-                  const other = conv.participants?.find((p) => p.user_id !== me.id) ?? conv.participants?.[0];
-                  const title = conv.title || other?.display_name || 'Studio Conversation';
-                  const preview =
-                    conv.last_message_preview ||
-                    conv.last_message?.body ||
-                    'Open conversation';
-                  const timeStr = conv.last_message_at || conv.updated_at;
-                  const formattedTime = timeStr
-                    ? new Date(timeStr).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-                    : '';
-
-                  return (
-                    <button
-                      key={conv.id}
-                      type="button"
-                      onClick={() => onOpenConversation(conv)}
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        gap: 12,
-                        padding: '10px 14px',
-                        borderRadius: 14,
-                        background: idx === 0 ? 'rgba(255,255,255,0.96)' : 'rgba(245,248,244,0.9)',
-                        border: '1px solid var(--border-subtle)',
-                        boxShadow: idx === 0 ? '0 4px 14px rgba(17,24,20,0.05)' : 'none',
-                        cursor: 'pointer',
-                        textAlign: 'left',
-                        width: '100%',
-                      }}
-                    >
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
-                        <Avatar
-                          name={title}
-                          avatarUrl={other?.avatar_url}
-                          size={34}
-                        />
-                        <div style={{ minWidth: 0 }}>
-                          <div style={{ display: 'flex', alignItems: 'baseline', gap: 6 }}>
-                            <span style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--text-primary)' }}>
-                              {title}
-                            </span>
-                            {formattedTime && (
-                              <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
-                                {formattedTime}
-                              </span>
-                            )}
-                          </div>
-                          <div
-                            style={{
-                              fontSize: 12.5,
-                              color: 'var(--text-secondary)',
-                              whiteSpace: 'nowrap',
-                              overflow: 'hidden',
-                              textOverflow: 'ellipsis',
-                              maxWidth: 300,
-                            }}
-                          >
-                            {preview}
-                          </div>
+        {unreadExpanded && (
+          <div
+            style={{
+              width: '100%',
+              maxWidth: 460,
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 8,
+            }}
+          >
+            {unreadConversations.length === 0 ? (
+              <div
+                style={{
+                  padding: '14px 18px',
+                  borderRadius: 14,
+                  background: 'rgba(255,255,255,0.85)',
+                  border: '1px solid var(--border-subtle)',
+                  fontSize: 13,
+                  color: 'var(--text-secondary)',
+                  textAlign: 'center',
+                }}
+              >
+                You are all caught up — no unread chats.
+              </div>
+            ) : (
+              unreadConversations.map((entry) => {
+                const c = entry.conversation;
+                const title =
+                  c.title ||
+                  (c.kind === 'direct' || c.kind === 'dm' ? 'Direct Conversation' : 'Group Chat');
+                return (
+                  <button
+                    key={c.id}
+                    type="button"
+                    onClick={() => onOpenChat(undefined, c.id)}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 12,
+                      padding: '10px 14px',
+                      borderRadius: 14,
+                      border: '1px solid var(--border-subtle)',
+                      background: '#ffffff',
+                      boxShadow: 'var(--shadow-card)',
+                      cursor: 'pointer',
+                      textAlign: 'left',
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+                      <Avatar name={title} size={36} online />
+                      <div style={{ minWidth: 0 }}>
+                        <div style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--text-primary)' }}>
+                          {title}
+                        </div>
+                        <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+                          {c.kind === 'direct' || c.kind === 'dm' ? 'Direct Message' : 'Group Chat'}
                         </div>
                       </div>
+                    </div>
+                    <span
+                      style={{
+                        minWidth: 22,
+                        height: 22,
+                        padding: '0 7px',
+                        borderRadius: 9999,
+                        background: '#065F2A',
+                        color: '#ffffff',
+                        fontSize: 11.5,
+                        fontWeight: 700,
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                      }}
+                    >
+                      {entry.unread_count}
+                    </span>
+                  </button>
+                );
+              })
+            )}
+          </div>
+        )}
 
-                      {(conv.unread_count ?? 0) > 0 && (
-                        <span
-                          style={{
-                            minWidth: 20,
-                            height: 20,
-                            padding: '0 6px',
-                            borderRadius: 9999,
-                            background: 'var(--accent-green)',
-                            color: '#ffffff',
-                            fontSize: 11,
-                            fontWeight: 700,
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                          }}
-                        >
-                          {conv.unread_count}
-                        </span>
-                      )}
-                    </button>
-                  );
-                })
-              )}
-            </div>
-          )}
-        </section>
+        {meetingsExpanded && visibleMeetings.length > 0 && (
+          <div
+            style={{
+              width: '100%',
+              maxWidth: 520,
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 8,
+            }}
+          >
+            {visibleMeetings.map((m) => (
+              <div
+                key={m.id}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 10,
+                  padding: '10px 14px',
+                  borderRadius: 14,
+                  border: '1px solid var(--border-subtle)',
+                  background: '#ffffff',
+                  boxShadow: 'var(--shadow-card)',
+                }}
+              >
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--text-primary)' }}>
+                    {m.title}
+                  </div>
+                  <div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
+                    Code: <strong>{m.join_code}</strong> • {m.status}
+                    {m.scheduled_start_at
+                      ? ` • ${new Date(m.scheduled_start_at).toLocaleString()}`
+                      : ''}
+                  </div>
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <button
+                    type="button"
+                    className="icon-circle-btn"
+                    style={{ width: 30, height: 30 }}
+                    title="Download .ics invite"
+                    onClick={() => onDownloadIcs(m)}
+                    aria-label={`Download ICS for ${m.title}`}
+                  >
+                    <Download size={13} />
+                  </button>
+                  <button
+                    type="button"
+                    className="icon-circle-btn"
+                    style={{ width: 30, height: 30 }}
+                    title="Sync to connected calendar"
+                    onClick={() => onSyncCalendar(m)}
+                    aria-label={`Sync ${m.title} to calendar`}
+                  >
+                    <Calendar size={13} />
+                  </button>
+                  <button
+                    type="button"
+                    className="pill-btn pill-btn-primary"
+                    style={{ padding: '6px 12px', fontSize: 12 }}
+                    onClick={() => onJoinMeeting(m.id)}
+                  >
+                    Join
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
       </main>
     </div>
   );
