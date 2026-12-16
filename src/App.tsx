@@ -74,7 +74,7 @@ export default function App() {
   const [newMeetingRrule, setNewMeetingRrule] = useState('');
   const [newMeetingInvitees, setNewMeetingInvitees] = useState('');
   const [newMeetingPassword, setNewMeetingPassword] = useState('');
-  const [newMeetingWaitingRoom, setNewMeetingWaitingRoom] = useState(false);
+  const [newMeetingWaitingRoom, setNewMeetingWaitingRoom] = useState(true);
   const [newMeetingMuteOnEntry, setNewMeetingMuteOnEntry] = useState(false);
   const [newMeetingAllowGuest, setNewMeetingAllowGuest] = useState(true);
   const [showMeetingOptions, setShowMeetingOptions] = useState(false);
@@ -889,6 +889,15 @@ export default function App() {
                 </label>
               )}
 
+              <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5, fontWeight: 500 }}>
+                <input
+                  type="checkbox"
+                  checked={newMeetingWaitingRoom}
+                  onChange={(e) => setNewMeetingWaitingRoom(e.target.checked)}
+                />
+                Require Host Admit (Waiting Room)
+              </label>
+
               <button
                 type="button"
                 className="pill-btn"
@@ -907,14 +916,6 @@ export default function App() {
                     placeholder="Optional passcode (min 4 chars)"
                     style={modalInputStyle}
                   />
-                  <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5 }}>
-                    <input
-                      type="checkbox"
-                      checked={newMeetingWaitingRoom}
-                      onChange={(e) => setNewMeetingWaitingRoom(e.target.checked)}
-                    />
-                    Enable Waiting Room
-                  </label>
                   <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5 }}>
                     <input
                       type="checkbox"

@@ -561,10 +561,13 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
           setNotice('This meeting has been ended by the host.');
         } else if (type === 'participant_admitted' && data.user_id === currentUser?.id) {
           void refreshAdmission();
-        } else if (type === 'waiting_room_decision' && data.decision === 'admitted') {
-          void refreshAdmission();
-        } else if (type === 'waiting_room_decision' && data.decision === 'rejected' && data.user_id === currentUser?.id) {
-          setWaitingStatus('rejected');
+        } else if (type === 'waiting_room_decision') {
+          if (data.decision === 'admitted') {
+            void refreshAdmission();
+          } else if (data.decision === 'rejected' && data.user_id === currentUser?.id) {
+            setWaitingStatus('rejected');
+          }
+          void meetingsApi.participants(meeting.id).then(setBackendParticipants).catch(() => {});
         } else if (type === 'participant_rejected' && data.user_id === currentUser?.id) {
           setWaitingStatus('rejected');
         } else if (
@@ -909,6 +912,25 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
     }
   };
 
+  const handleToggleWaitingRoom = async () => {
+    setModerating(true);
+    try {
+      const updated = await meetingsApi.update(meeting.id, {
+        waiting_room_enabled: !meeting.waiting_room_enabled,
+      });
+      setMeeting(updated);
+      setNotice(
+        updated.waiting_room_enabled
+          ? 'Waiting room enabled: guests require host admission.'
+          : 'Waiting room disabled for workspace members.'
+      );
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Failed updating waiting room setting.');
+    } finally {
+      setModerating(false);
+    }
+  };
+
   const participantCount = Math.max(participants.length, backendParticipants.length || 1);
   const gridCols =
     participants.length <= 1 ? '1fr' : participants.length <= 4 ? 'repeat(2, 1fr)' : 'repeat(3, 1fr)';
@@ -1085,6 +1107,20 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
               className={`pill-btn ${drawer === 'participants' ? 'pill-btn-primary' : ''}`}
             >
               <Users size={14} /> Participants ({participantCount})
+              {waitingParticipants.length > 0 && (
+                <span
+                  style={{
+                    padding: '1px 7px',
+                    borderRadius: 9999,
+                    background: '#F59E0B',
+                    color: '#111814',
+                    fontSize: 11,
+                    fontWeight: 700,
+                  }}
+                >
+                  {waitingParticipants.length} waiting
+                </span>
+              )}
             </button>
             <button
               type="button"
@@ -1172,6 +1208,7 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
               <div
                 role="status"
                 style={{
+                  flexShrink: 0,
                   display: 'flex',
                   flexWrap: 'wrap',
                   alignItems: 'center',
@@ -1851,6 +1888,21 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
                           {meeting.allow_participant_publish ? 'Restrict Mic' : 'Allow Mic'}
                         </button>
                       </div>
+                      <button
+                        type="button"
+                        disabled={moderating}
+                        onClick={() => void handleToggleWaitingRoom()}
+                        className="pill-btn"
+                        style={{
+                          ...modBtnStyle,
+                          background: meeting.waiting_room_enabled
+                            ? 'rgba(74, 222, 128, 0.22)'
+                            : modBtnStyle.background,
+                        }}
+                      >
+                        <Users size={12} />
+                        Waiting Room: {meeting.waiting_room_enabled ? 'On (Admit Required)' : 'Off'}
+                      </button>
                     </div>
                   )}
 
