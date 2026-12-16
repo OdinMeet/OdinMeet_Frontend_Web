@@ -1036,7 +1036,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             {tab === 'admin' && isAdmin && (
               <>
                 {adminOverview && (
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 8 }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(110px, 1fr))', gap: 8 }}>
                     {[
                       ['Users', adminOverview.total_users],
                       ['Workspaces', adminOverview.total_workspaces],

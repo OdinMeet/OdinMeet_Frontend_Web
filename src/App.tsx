@@ -718,8 +718,12 @@ export default function App() {
           conversations={conversations}
           meetings={meetings}
           presenceMap={presenceMap}
+          myPresence={myPresence}
+          soundEnabled={soundEnabled}
+          onPresenceChange={(s) => void handlePresenceChange(s)}
+          onToggleSound={handleToggleSound}
+          onLogout={() => void handleLogout()}
           onOpenChat={(pId, cId) => void handleOpenChat(pId, cId)}
-          onStartDirectCall={(person, callType) => void handleStartDirectCall(person, callType)}
           onOpenSearch={() => setSearchOpen(true)}
           onNewMeeting={() => openMeetingModal('instant')}
           onScheduleMeeting={() => openMeetingModal('scheduled')}
