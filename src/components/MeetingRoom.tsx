@@ -4,11 +4,13 @@ import {
   BarChart2,
   Check,
   Columns2,
+  Copy,
   Film,
   Focus,
   Grid,
   Hand,
   LayoutGrid,
+  Link2,
   Lock,
   Maximize2,
   MessageSquare,
@@ -393,7 +395,11 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
   const [meeting, setMeeting] = useState(joinData.meeting);
   const [waitingStatus, setWaitingStatus] = useState(joinData.waiting_status);
   const [permissions, setPermissions] = useState(joinData.permissions);
-  const [drawer, setDrawer] = useState<DrawerTab | null>('chat');
+  const [drawer, setDrawer] = useState<DrawerTab | null>(() =>
+    typeof window !== 'undefined' && window.innerWidth <= 860 ? null : 'chat'
+  );
+  const [copiedCode, setCopiedCode] = useState(false);
+  const [copiedLink, setCopiedLink] = useState(false);
   const [viewLayout, setViewLayout] = useState<MeetingViewLayout>('gallery');
   const [pinnedIdentity, setPinnedIdentity] = useState<string | null>(null);
   const [lastSpeakerIdentity, setLastSpeakerIdentity] = useState<string | null>(null);
@@ -1524,6 +1530,7 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
         </div>
       ) : (
         <div
+          className="km-meeting-outer"
           style={{
             minHeight: '100vh',
             background: 'var(--bg-canvas)',
@@ -1534,6 +1541,7 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
         >
           {/* Outer Rounded Frame */}
           <div
+            className="km-meeting-frame"
             style={{
               flex: 1,
               borderRadius: 20,
@@ -1547,6 +1555,7 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
           >
             {/* Light Top Bar */}
             <header
+              className="km-meeting-header"
               style={{
                 display: 'flex',
                 alignItems: 'center',
@@ -1628,9 +1637,79 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
                   </span>
                 )}
               </div>
-              <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
-                {participantCount} participant{participantCount === 1 ? '' : 's'} • Studio Call • Code:{' '}
-                <strong>{meeting.join_code}</strong>
+              <div
+                style={{
+                  fontSize: 12,
+                  color: 'var(--text-secondary)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  flexWrap: 'wrap',
+                  gap: 6,
+                }}
+              >
+                <span>
+                  {participantCount} participant{participantCount === 1 ? '' : 's'} • Code:{' '}
+                  <strong>{meeting.join_code}</strong>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void navigator.clipboard
+                      ?.writeText(meeting.join_code)
+                      .then(() => {
+                        setCopiedCode(true);
+                        window.setTimeout(() => setCopiedCode(false), 1800);
+                      })
+                      .catch(() => {});
+                  }}
+                  className="pill-btn"
+                  title="Copy meeting code"
+                  aria-label="Copy meeting code"
+                  style={{ padding: '2px 8px', fontSize: 11, gap: 4 }}
+                >
+                  {copiedCode ? <Check size={11} /> : <Copy size={11} />}
+                  <span>{copiedCode ? 'Copied' : 'Copy'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const joinUrl =
+                      typeof window !== 'undefined'
+                        ? `${window.location.origin}/join/${meeting.join_code}`
+                        : `/join/${meeting.join_code}`;
+                    const copyFallback = () => {
+                      void navigator.clipboard
+                        ?.writeText(joinUrl)
+                        .then(() => {
+                          setCopiedLink(true);
+                          window.setTimeout(() => setCopiedLink(false), 1800);
+                        })
+                        .catch(() => {});
+                    };
+                    if (
+                      typeof navigator !== 'undefined' &&
+                      typeof navigator.share === 'function' &&
+                      window.innerWidth <= 860
+                    ) {
+                      void navigator
+                        .share({
+                          title: meeting.title,
+                          text: `Join ${meeting.title} on OdinMeet (Code: ${meeting.join_code})`,
+                          url: joinUrl,
+                        })
+                        .catch(() => copyFallback());
+                    } else {
+                      copyFallback();
+                    }
+                  }}
+                  className="pill-btn"
+                  title="Copy or share invite link"
+                  aria-label="Share meeting invite link"
+                  style={{ padding: '2px 8px', fontSize: 11, gap: 4 }}
+                >
+                  {copiedLink ? <Check size={11} /> : <Link2 size={11} />}
+                  <span>{copiedLink ? 'Link Copied' : 'Share Link'}</span>
+                </button>
               </div>
             </div>
           </div>
@@ -1725,9 +1804,13 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
         </header>
 
         {/* Dark Canvas + Right Frosted Drawer */}
-        <div style={{ flex: 1, display: 'flex', minHeight: 0, position: 'relative' }}>
+        <div
+          className="km-meeting-body"
+          style={{ flex: 1, display: 'flex', minHeight: 0, position: 'relative' }}
+        >
           {/* Main Video Grid */}
           <div
+            className="km-meeting-stage-col"
             style={{
               flex: 1,
               padding: 16,
@@ -1978,6 +2061,7 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
             ) : (
               /* Equal Gallery Grid View */
               <div
+                className="km-meeting-grid"
                 style={{
                   flex: 1,
                   display: 'grid',
@@ -2000,6 +2084,7 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
 
             {/* Floating White Bottom Control Dock */}
             <div
+              className="km-meeting-dock"
               style={{
                 position: 'absolute',
                 left: '50%',
@@ -2263,6 +2348,7 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
           {drawer && (
             <aside
               aria-label="Meeting Drawer"
+              className="km-meeting-drawer"
               style={{
                 width: 345,
                 background: 'rgba(19, 25, 21, 0.88)',
@@ -2317,6 +2403,15 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
                     <span>{label}</span>
                   </button>
                 ))}
+                <button
+                  type="button"
+                  onClick={() => setDrawer(null)}
+                  className="km-meeting-drawer-close"
+                  aria-label="Close drawer"
+                  title="Close panel"
+                >
+                  <X size={15} />
+                </button>
               </div>
 
               {drawer === 'chat' && (

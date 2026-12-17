@@ -828,6 +828,10 @@ export const ChatView: React.FC<ChatViewProps> = ({
     [resolvedPeerProfile]
   );
 
+  const isGuestOrDeletedEmail = (email?: string | null) =>
+    /^guest\+.*@guest\.odinmeet\.local$/i.test(email || '') ||
+    /@deleted\.odinmeet\.local$/i.test(email || '');
+
   const sortedConversations = useMemo(() => {
     const q = sidebarQuery.trim().toLowerCase();
     return [...conversations]
@@ -837,9 +841,15 @@ export const ChatView: React.FC<ChatViewProps> = ({
           new Date(a.conversation.updated_at || a.conversation.created_at).getTime()
       )
       .filter((summary) => {
+        const peer = resolvedPeerProfile(summary);
+        if (
+          (summary.conversation.kind === 'direct' || summary.conversation.kind === 'dm') &&
+          isGuestOrDeletedEmail(peer?.email)
+        ) {
+          return false;
+        }
         if (!q) return true;
         const title = convDisplayTitle(summary).toLowerCase();
-        const peer = resolvedPeerProfile(summary);
         const snippet = (lastPreviewMap[summary.conversation.id] || '').toLowerCase();
         return (
           title.includes(q) ||
@@ -1149,7 +1159,10 @@ export const ChatView: React.FC<ChatViewProps> = ({
                     </div>
                     <div className="km-dm-picker-list">
                       {users
-                        .filter((u) => u.id !== currentUser.id)
+                        .filter(
+                          (u) =>
+                            u.id !== currentUser.id && !isGuestOrDeletedEmail(u.email)
+                        )
                         .map((u) => (
                           <button
                             key={u.id}
@@ -1736,7 +1749,11 @@ export const ChatView: React.FC<ChatViewProps> = ({
                       >
                         <option value="">Select user to add…</option>
                         {users
-                          .filter((u) => !members.some((m) => m.user_id === u.id))
+                          .filter(
+                            (u) =>
+                              !members.some((m) => m.user_id === u.id) &&
+                              !isGuestOrDeletedEmail(u.email)
+                          )
                           .map((u) => (
                             <option key={u.id} value={u.id}>
                               {u.display_name}
@@ -2331,10 +2348,12 @@ export const ChatView: React.FC<ChatViewProps> = ({
               <button
                 type="submit"
                 disabled={!activeId || sending || uploading}
-                className="km-pill-primary"
+                className="km-pill-primary km-composer-send-btn"
                 style={{ padding: '8px 18px', fontSize: 13, fontWeight: 600 }}
               >
-                <span>{showSchedule && scheduleAt ? 'Schedule' : 'Send'}</span>
+                <span className="km-composer-send-label">
+                  {showSchedule && scheduleAt ? 'Schedule' : 'Send'}
+                </span>
                 <Send size={14} />
               </button>
             </form>

@@ -36,6 +36,10 @@ import { SettingsModal } from './components/SettingsModal';
 import { StudioNotesModal } from './components/StudioNotesModal';
 import type { RadialNavId } from './components/StudioChrome';
 
+const isEphemeralGuestEmail = (email?: string | null) =>
+  /^guest\+.*@guest\.odinmeet\.local$/i.test(email || '') ||
+  /@deleted\.odinmeet\.local$/i.test(email || '');
+
 type AppView = 'hub' | 'chat' | 'meetings' | 'meeting';
 
 export default function App() {
@@ -61,7 +65,8 @@ export default function App() {
   const [pendingPreJoin, setPendingPreJoin] = useState<{
     meeting: Meeting;
     mode: 'audio' | 'video' | 'screen';
-    preJoined?: JoinMeetingResponse;
+    guestName?: string;
+    guestPassword?: string;
   } | null>(null);
   const [preJoining, setPreJoining] = useState(false);
   const [preJoinError, setPreJoinError] = useState<string | null>(null);
@@ -125,7 +130,11 @@ export default function App() {
 
     const userMap = new Map<string, UserProfile>();
     userMap.set(me.id, me);
-    userList.forEach((u) => userMap.set(u.id, u));
+    userList.forEach((u) => {
+      if (!isEphemeralGuestEmail(u.email)) {
+        userMap.set(u.id, u);
+      }
+    });
     const mergedUsers = Array.from(userMap.values());
     setUsers(mergedUsers);
 
@@ -301,12 +310,17 @@ export default function App() {
     await loadStudioData(me);
   };
 
-  const handleJoinAsGuest = (joined: JoinMeetingResponse) => {
+  const handleGuestPreJoin = (opts: {
+    meeting: Meeting;
+    guestName: string;
+    password?: string;
+  }) => {
     setPreJoinError(null);
     setPendingPreJoin({
-      meeting: joined.meeting,
+      meeting: opts.meeting,
       mode: 'video',
-      preJoined: joined,
+      guestName: opts.guestName,
+      guestPassword: opts.password,
     });
   };
 
@@ -389,11 +403,17 @@ export default function App() {
     setPreJoinError(null);
     setPreJoining(true);
     try {
-      const joined =
-        pendingPreJoin.preJoined ||
-        (await meetingsApi.join(pendingPreJoin.meeting.id, {
-          password: opts.password,
-        }));
+      const joined = await meetingsApi.join(
+        pendingPreJoin.meeting.id,
+        pendingPreJoin.guestName
+          ? {
+              guest_name: pendingPreJoin.guestName,
+              password: opts.password ?? pendingPreJoin.guestPassword,
+            }
+          : {
+              password: opts.password,
+            }
+      );
       setMeetingInitialMode(pendingPreJoin.mode);
       setMeetingInitialMic(opts.micEnabled);
       setMeetingInitialCam(opts.camEnabled);
@@ -410,14 +430,6 @@ export default function App() {
   };
 
   const handleCancelPreJoin = () => {
-    if (pendingPreJoin?.preJoined) {
-      void meetingsApi
-        .leave(
-          pendingPreJoin.preJoined.meeting.id,
-          pendingPreJoin.preJoined.guest_token
-        )
-        .catch(() => {});
-    }
     setPreJoinError(null);
     setPendingPreJoin(null);
   };
@@ -679,7 +691,7 @@ export default function App() {
       <AuthView
         initialJoinCode={initialJoinCode}
         onAuthenticated={(u, tok) => void handleAuthenticated(u, tok)}
-        onJoinAsGuest={handleJoinAsGuest}
+        onGuestPreJoin={handleGuestPreJoin}
       />
     );
   }
@@ -816,13 +828,13 @@ export default function App() {
           meeting={pendingPreJoin.meeting}
           displayName={
             user?.display_name ||
-            pendingPreJoin.preJoined?.identity ||
+            pendingPreJoin.guestName ||
             'Guest'
           }
           avatarUrl={user?.avatar_url}
           currentUser={user}
           initialMode={pendingPreJoin.mode}
-          showPasswordField={!pendingPreJoin.preJoined}
+          showPasswordField={!pendingPreJoin.guestPassword}
           joining={preJoining}
           error={preJoinError}
           onCancel={handleCancelPreJoin}
@@ -848,7 +860,11 @@ export default function App() {
             }
             setActiveJoinData(null);
             setView((prev) => (prev === 'meeting' ? 'hub' : prev));
-            if (user) {
+            if (user && isEphemeralGuestEmail(user.email)) {
+              void authApi.logout().catch(() => {});
+              setUser(null);
+              setView('hub');
+            } else if (user) {
               void loadStudioData(user);
             }
           }}

@@ -1,6 +1,9 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  Check,
+  Copy,
+  Link2,
   Lock,
   Mic,
   MicOff,
@@ -48,6 +51,23 @@ export const MeetingPreJoin: React.FC<MeetingPreJoinProps> = ({
   const [selectedAudioId, setSelectedAudioId] = useState('');
   const [audioLevel, setAudioLevel] = useState(0);
   const [hasLiveVideo, setHasLiveVideo] = useState(false);
+  const [copiedType, setCopiedType] = useState<'code' | 'link' | null>(null);
+
+  const shareJoinLink =
+    typeof window !== 'undefined'
+      ? `${window.location.origin}/join/${meeting.join_code}`
+      : `/join/${meeting.join_code}`;
+
+  const handleCopyInvite = async (kind: 'code' | 'link') => {
+    const text = kind === 'code' ? meeting.join_code : shareJoinLink;
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedType(kind);
+      window.setTimeout(() => setCopiedType(null), 1800);
+    } catch {
+      // clipboard blocked
+    }
+  };
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const camStreamRef = useRef<MediaStream | null>(null);
@@ -233,6 +253,7 @@ export const MeetingPreJoin: React.FC<MeetingPreJoinProps> = ({
 
   return (
     <div
+      className="km-prejoin-shell"
       style={{
         minHeight: '100vh',
         backgroundColor: 'var(--km-surface, #F9F9FC)',
@@ -277,6 +298,7 @@ export const MeetingPreJoin: React.FC<MeetingPreJoinProps> = ({
 
       {/* Centered Green Room Card */}
       <div
+        className="km-prejoin-card"
         style={{
           width: '100%',
           maxWidth: 980,
@@ -287,7 +309,7 @@ export const MeetingPreJoin: React.FC<MeetingPreJoinProps> = ({
           boxShadow: 'var(--km-popover-shadow, 0 18px 44px -12px rgba(24,29,23,0.16))',
           padding: 24,
           display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(290px, 1fr))',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))',
           gap: 24,
           alignItems: 'center',
         }}
@@ -468,12 +490,31 @@ export const MeetingPreJoin: React.FC<MeetingPreJoinProps> = ({
           style={{ display: 'flex', flexDirection: 'column', gap: 14 }}
         >
           <div>
-            <span
-              className="km-badge-yellow"
-              style={{ display: 'inline-block', marginBottom: 8 }}
-            >
-              Ready to join • {meeting.join_code}
-            </span>
+            <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6, marginBottom: 8 }}>
+              <span className="km-badge-yellow">
+                Ready to join • {meeting.join_code}
+              </span>
+              <button
+                type="button"
+                className="km-pill-secondary"
+                onClick={() => void handleCopyInvite('code')}
+                title="Copy meeting code"
+                style={{ padding: '4px 9px', fontSize: 11.5 }}
+              >
+                {copiedType === 'code' ? <Check size={12} /> : <Copy size={12} />}
+                <span>{copiedType === 'code' ? 'Copied' : 'Copy Code'}</span>
+              </button>
+              <button
+                type="button"
+                className="km-pill-secondary"
+                onClick={() => void handleCopyInvite('link')}
+                title="Copy join link"
+                style={{ padding: '4px 9px', fontSize: 11.5 }}
+              >
+                {copiedType === 'link' ? <Check size={12} /> : <Link2 size={12} />}
+                <span>{copiedType === 'link' ? 'Link Copied' : 'Share Link'}</span>
+              </button>
+            </div>
             <h1
               style={{
                 margin: '0 0 6px',

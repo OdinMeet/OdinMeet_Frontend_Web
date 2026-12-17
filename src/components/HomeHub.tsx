@@ -143,7 +143,13 @@ export const HomeHub: React.FC<HomeHubProps> = ({
   }, [arcSearchOpen]);
 
   const otherUsers = useMemo(
-    () => users.filter((u) => u.id !== currentUser.id),
+    () =>
+      users.filter(
+        (u) =>
+          u.id !== currentUser.id &&
+          !/^guest\+.*@guest\.odinmeet\.local$/i.test(u.email || '') &&
+          !/@deleted\.odinmeet\.local$/i.test(u.email || '')
+      ),
     [users, currentUser.id]
   );
 

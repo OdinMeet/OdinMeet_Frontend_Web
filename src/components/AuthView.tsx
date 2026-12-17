@@ -1,19 +1,19 @@
 import React, { useEffect, useState } from 'react';
 import { ArrowRight, KeyRound, MailCheck, ShieldCheck, UserPlus } from 'lucide-react';
 import { ApiError, authApi, meetingsApi } from '../lib/api';
-import type { JoinMeetingResponse, UserProfile } from '../types/api';
+import type { Meeting, UserProfile } from '../types/api';
 
 type AuthMode = 'login' | 'register' | 'join' | 'guest' | 'reset' | 'verify';
 
 interface AuthViewProps {
   onAuthenticated: (user: UserProfile, verificationTokenDev?: string | null) => void;
-  onJoinAsGuest: (joinData: JoinMeetingResponse) => void;
+  onGuestPreJoin: (opts: { meeting: Meeting; guestName: string; password?: string }) => void;
   initialJoinCode?: string;
 }
 
 export const AuthView: React.FC<AuthViewProps> = ({
   onAuthenticated,
-  onJoinAsGuest,
+  onGuestPreJoin,
   initialJoinCode,
 }) => {
   const [mode, setMode] = useState<AuthMode>(initialJoinCode ? 'join' : 'login');
@@ -155,11 +155,11 @@ export const AuthView: React.FC<AuthViewProps> = ({
       } else {
         const cleanCode = joinCode.trim().toUpperCase();
         const meeting = await meetingsApi.getByCode(cleanCode);
-        const joined = await meetingsApi.join(meeting.id, {
-          guest_name: displayName.trim() || 'Guest',
+        onGuestPreJoin({
+          meeting,
+          guestName: displayName.trim() || 'Guest',
           password: meetingPassword || undefined,
         });
-        onJoinAsGuest(joined);
       }
     } catch (err) {
       if (err instanceof ApiError) {
@@ -261,8 +261,8 @@ export const AuthView: React.FC<AuthViewProps> = ({
                 style={{
                   border: 'none',
                   borderRadius: 9999,
-                  padding: '7px 4px',
-                  fontSize: 11.5,
+                  padding: '7px 3px',
+                  fontSize: 11,
                   fontWeight: 600,
                   whiteSpace: 'nowrap',
                   overflow: 'hidden',
