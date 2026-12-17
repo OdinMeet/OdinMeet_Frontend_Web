@@ -29,6 +29,7 @@ import { AuthView } from './components/AuthView';
 import { ChatView } from './components/ChatView';
 import { CommandPalette } from './components/CommandPalette';
 import { HomeHub } from './components/HomeHub';
+import { MeetingPreJoin } from './components/MeetingPreJoin';
 import { MeetingRoom } from './components/MeetingRoom';
 import { MeetingsView } from './components/MeetingsView';
 import { SettingsModal } from './components/SettingsModal';
@@ -55,6 +56,15 @@ export default function App() {
   const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
   const [activeJoinData, setActiveJoinData] = useState<JoinMeetingResponse | null>(null);
   const [meetingInitialMode, setMeetingInitialMode] = useState<'audio' | 'video' | 'screen'>('video');
+  const [meetingInitialMic, setMeetingInitialMic] = useState(true);
+  const [meetingInitialCam, setMeetingInitialCam] = useState(true);
+  const [pendingPreJoin, setPendingPreJoin] = useState<{
+    meeting: Meeting;
+    mode: 'audio' | 'video' | 'screen';
+    preJoined?: JoinMeetingResponse;
+  } | null>(null);
+  const [preJoining, setPreJoining] = useState(false);
+  const [preJoinError, setPreJoinError] = useState<string | null>(null);
 
   // Incoming / Outgoing 1:1 Call Invite
   const [activeCall, setActiveCall] = useState<CallInvite | null>(null);
@@ -292,9 +302,12 @@ export default function App() {
   };
 
   const handleJoinAsGuest = (joined: JoinMeetingResponse) => {
-    setActiveJoinData(joined);
-    setMeetingInitialMode('video');
-    setView('meeting');
+    setPreJoinError(null);
+    setPendingPreJoin({
+      meeting: joined.meeting,
+      mode: 'video',
+      preJoined: joined,
+    });
   };
 
   const handleOpenChat = async (personId?: string, conversationId?: string) => {
@@ -327,7 +340,8 @@ export default function App() {
 
   const handleJoinMeeting = async (
     meetingId: string,
-    mode: 'audio' | 'video' | 'screen' = 'video'
+    mode: 'audio' | 'video' | 'screen' = 'video',
+    skipPreJoin = false
   ) => {
     setGlobalError(null);
     if (activeJoinData?.meeting.id === meetingId) {
@@ -338,15 +352,74 @@ export default function App() {
       await meetingsApi
         .leave(activeJoinData.meeting.id, activeJoinData.guest_token)
         .catch(() => {});
+      setActiveJoinData(null);
     }
+
+    if (!skipPreJoin) {
+      try {
+        const target =
+          meetings.find((m) => m.id === meetingId) ||
+          (await meetingsApi.get(meetingId));
+        setPreJoinError(null);
+        setPendingPreJoin({ meeting: target, mode });
+      } catch (err) {
+        setGlobalError(err instanceof ApiError ? err.message : 'Unable to load meeting.');
+      }
+      return;
+    }
+
     try {
       const joined = await meetingsApi.join(meetingId, {});
       setMeetingInitialMode(mode);
+      setMeetingInitialMic(true);
+      setMeetingInitialCam(mode === 'video');
       setActiveJoinData(joined);
       setView('meeting');
     } catch (err) {
       setGlobalError(err instanceof ApiError ? err.message : 'Unable to join meeting.');
     }
+  };
+
+  const handleConfirmPreJoin = async (opts: {
+    micEnabled: boolean;
+    camEnabled: boolean;
+    password?: string;
+  }) => {
+    if (!pendingPreJoin) return;
+    setPreJoinError(null);
+    setPreJoining(true);
+    try {
+      const joined =
+        pendingPreJoin.preJoined ||
+        (await meetingsApi.join(pendingPreJoin.meeting.id, {
+          password: opts.password,
+        }));
+      setMeetingInitialMode(pendingPreJoin.mode);
+      setMeetingInitialMic(opts.micEnabled);
+      setMeetingInitialCam(opts.camEnabled);
+      setPendingPreJoin(null);
+      setActiveJoinData(joined);
+      setView('meeting');
+    } catch (err) {
+      setPreJoinError(
+        err instanceof ApiError ? err.message : 'Unable to join meeting.'
+      );
+    } finally {
+      setPreJoining(false);
+    }
+  };
+
+  const handleCancelPreJoin = () => {
+    if (pendingPreJoin?.preJoined) {
+      void meetingsApi
+        .leave(
+          pendingPreJoin.preJoined.meeting.id,
+          pendingPreJoin.preJoined.guest_token
+        )
+        .catch(() => {});
+    }
+    setPreJoinError(null);
+    setPendingPreJoin(null);
   };
 
   const handleJoinByCode = async (code: string) => {
@@ -374,7 +447,7 @@ export default function App() {
         title: `${apiCallType === 'audio' ? 'Audio' : 'Video'} call with ${person.display_name}`,
       });
       setActiveCall(invite);
-      await handleJoinMeeting(invite.meeting_id, callType);
+      await handleJoinMeeting(invite.meeting_id, callType, true);
     } catch (err) {
       setGlobalError(err instanceof ApiError ? err.message : 'Unable to start direct call.');
     }
@@ -389,7 +462,7 @@ export default function App() {
     try {
       const res = await conversationsApi.startCall(conversationId, apiCallType);
       setMeetings((prev) => [res.meeting, ...prev.filter((m) => m.id !== res.meeting.id)]);
-      await handleJoinMeeting(res.meeting.id, callType);
+      await handleJoinMeeting(res.meeting.id, callType, true);
     } catch (err) {
       setGlobalError(err instanceof ApiError ? err.message : 'Unable to start group call.');
     }
@@ -418,7 +491,7 @@ export default function App() {
       const targetMeeting = activeCall.meeting_id;
       const mode = activeCall.call_type === 'audio' ? 'audio' : 'video';
       setActiveCall(null);
-      await handleJoinMeeting(targetMeeting, mode);
+      await handleJoinMeeting(targetMeeting, mode, true);
     } catch (err) {
       setGlobalError(err instanceof ApiError ? err.message : 'Unable to accept call.');
     }
@@ -601,7 +674,7 @@ export default function App() {
     );
   }
 
-  if (!user && view !== 'meeting') {
+  if (!user && view !== 'meeting' && !pendingPreJoin) {
     return (
       <AuthView
         initialJoinCode={initialJoinCode}
@@ -738,11 +811,32 @@ export default function App() {
         </div>
       )}
 
-      {activeJoinData && (
+      {pendingPreJoin && (
+        <MeetingPreJoin
+          meeting={pendingPreJoin.meeting}
+          displayName={
+            user?.display_name ||
+            pendingPreJoin.preJoined?.identity ||
+            'Guest'
+          }
+          avatarUrl={user?.avatar_url}
+          currentUser={user}
+          initialMode={pendingPreJoin.mode}
+          showPasswordField={!pendingPreJoin.preJoined}
+          joining={preJoining}
+          error={preJoinError}
+          onCancel={handleCancelPreJoin}
+          onJoin={(opts) => void handleConfirmPreJoin(opts)}
+        />
+      )}
+
+      {activeJoinData && !pendingPreJoin && (
         <MeetingRoom
           key={activeJoinData.meeting.id}
           joinData={activeJoinData}
           initialMode={meetingInitialMode}
+          initialMicEnabled={meetingInitialMic}
+          initialCamEnabled={meetingInitialCam}
           currentUser={user}
           minimized={Boolean(user) && view !== 'meeting'}
           onMinimize={user ? () => setView('hub') : undefined}
@@ -761,7 +855,7 @@ export default function App() {
         />
       )}
 
-      {view === 'meeting' && activeJoinData ? null : view === 'chat' && user ? (
+      {pendingPreJoin || (view === 'meeting' && activeJoinData) ? null : view === 'chat' && user ? (
         <ChatView
           currentUser={user}
           users={users}

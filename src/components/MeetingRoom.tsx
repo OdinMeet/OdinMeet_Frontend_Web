@@ -370,6 +370,8 @@ const ScreenShareTile: React.FC<ScreenShareTileProps> = ({
 interface MeetingRoomProps {
   joinData: JoinMeetingResponse;
   initialMode?: 'audio' | 'video' | 'screen';
+  initialMicEnabled?: boolean;
+  initialCamEnabled?: boolean;
   currentUser?: UserProfile | null;
   minimized?: boolean;
   onMinimize?: () => void;
@@ -380,6 +382,8 @@ interface MeetingRoomProps {
 export const MeetingRoom: React.FC<MeetingRoomProps> = ({
   joinData,
   initialMode = 'video',
+  initialMicEnabled = true,
+  initialCamEnabled,
   currentUser,
   minimized = false,
   onMinimize,
@@ -471,8 +475,12 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
   const [connected, setConnected] = useState(false);
   const [participants, setParticipants] = useState<Participant[]>([]);
   const [activeSpeakerIds, setActiveSpeakerIds] = useState<Set<string>>(new Set());
-  const [micEnabled, setMicEnabled] = useState(true);
-  const [camEnabled, setCamEnabled] = useState(initialMode === 'video');
+  const initialMediaRef = useRef({
+    mic: initialMicEnabled,
+    cam: initialCamEnabled ?? initialMode === 'video',
+  });
+  const [micEnabled, setMicEnabled] = useState(initialMicEnabled);
+  const [camEnabled, setCamEnabled] = useState(initialCamEnabled ?? initialMode === 'video');
   const [screenEnabled, setScreenEnabled] = useState(false);
 
   // Screen share options popover
@@ -654,20 +662,28 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
 
         const lp: LocalParticipant = room.localParticipant;
         if (permissions?.can_publish !== false) {
-          await lp.setMicrophoneEnabled(true).catch((e) => {
-            setMicEnabled(false);
-            setError(`Microphone permission error: ${(e as Error).message}`);
-          });
-          if (initialMode === 'video') {
-            await lp.setCameraEnabled(true).catch((e) => {
-              setCamEnabled(false);
-              setError(`Camera permission error: ${(e as Error).message}`);
+          if (initialMediaRef.current.mic) {
+            await lp.setMicrophoneEnabled(true).catch((e) => {
+              setMicEnabled(false);
+              setError(`Microphone permission error: ${(e as Error).message}`);
             });
-          } else if (initialMode === 'screen') {
+          } else {
+            setMicEnabled(false);
+          }
+
+          if (initialMode === 'screen') {
             await lp
               .setScreenShareEnabled(true, { audio: true })
               .then(() => setScreenEnabled(true))
               .catch(() => {});
+          }
+          if (initialMediaRef.current.cam) {
+            await lp.setCameraEnabled(true).catch((e) => {
+              setCamEnabled(false);
+              setError(`Camera permission error: ${(e as Error).message}`);
+            });
+          } else {
+            setCamEnabled(false);
           }
         }
       } catch (err) {
