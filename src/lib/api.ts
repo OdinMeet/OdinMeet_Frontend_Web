@@ -91,14 +91,174 @@ export class ApiError extends Error {
   }
 }
 
+const SESSION_DURATION_MS = 3 * 24 * 60 * 60 * 1000;
+const REFRESH_LEAD_MS = 60 * 1000;
+const STORAGE_KEYS = {
+  accessToken: 'odinmeet_access_token',
+  accessExpiresAt: 'odinmeet_access_expires_at',
+  refreshToken: 'odinmeet_refresh_token',
+  sessionExpiresAt: 'odinmeet_session_expires_at',
+} as const;
+
 let inMemoryAccessToken: string | null = null;
 let refreshPromise: Promise<AuthTokenResponse | null> | null = null;
+let proactiveRefreshTimer: number | null = null;
+const sessionExpiredListeners = new Set<() => void>();
+
+function readStorage(key: string): string | null {
+  try {
+    return typeof window !== 'undefined' ? window.localStorage.getItem(key) : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeStorage(key: string, value: string): void {
+  try {
+    if (typeof window !== 'undefined') {
+      window.localStorage.setItem(key, value);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function removeStorage(key: string): void {
+  try {
+    if (typeof window !== 'undefined') {
+      window.localStorage.removeItem(key);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function getSessionExpiresAt(): number {
+  const raw = readStorage(STORAGE_KEYS.sessionExpiresAt);
+  const parsed = raw ? Number(raw) : 0;
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+function getAccessExpiresAt(): number {
+  const raw = readStorage(STORAGE_KEYS.accessExpiresAt);
+  const parsed = raw ? Number(raw) : 0;
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+function getStoredRefreshToken(): string | null {
+  const sessionExp = getSessionExpiresAt();
+  if (sessionExp > 0 && Date.now() >= sessionExp) {
+    return null;
+  }
+  return readStorage(STORAGE_KEYS.refreshToken);
+}
+
+function stopProactiveRefresh(): void {
+  if (proactiveRefreshTimer !== null && typeof window !== 'undefined') {
+    window.clearTimeout(proactiveRefreshTimer);
+    proactiveRefreshTimer = null;
+  }
+}
+
+function scheduleProactiveRefresh(expiresInSecs: number): void {
+  stopProactiveRefresh();
+  if (typeof window === 'undefined') return;
+  const sessionExp = getSessionExpiresAt();
+  if (sessionExp > 0 && Date.now() >= sessionExp) return;
+  const delayMs = Math.max(15_000, Math.min(expiresInSecs * 1000 - REFRESH_LEAD_MS, 25 * 60 * 1000));
+  proactiveRefreshTimer = window.setTimeout(() => {
+    void ensureFreshAccessToken();
+  }, delayMs);
+}
+
+export function clearAuthSession(notify = false): void {
+  stopProactiveRefresh();
+  inMemoryAccessToken = null;
+  removeStorage(STORAGE_KEYS.accessToken);
+  removeStorage(STORAGE_KEYS.accessExpiresAt);
+  removeStorage(STORAGE_KEYS.refreshToken);
+  removeStorage(STORAGE_KEYS.sessionExpiresAt);
+  if (notify) {
+    sessionExpiredListeners.forEach((cb) => cb());
+  }
+}
+
+export function persistAuthSession(data: AuthTokenResponse, isNewLogin = false): void {
+  const now = Date.now();
+  const expiresInSecs = Math.max(60, Number(data.expires_in) || 900);
+  inMemoryAccessToken = data.access_token;
+  writeStorage(STORAGE_KEYS.accessToken, data.access_token);
+  writeStorage(STORAGE_KEYS.accessExpiresAt, String(now + expiresInSecs * 1000));
+  if (data.refresh_token) {
+    writeStorage(STORAGE_KEYS.refreshToken, data.refresh_token);
+  }
+  const existingSessionExp = getSessionExpiresAt();
+  if (isNewLogin || !existingSessionExp || existingSessionExp <= now) {
+    writeStorage(STORAGE_KEYS.sessionExpiresAt, String(now + SESSION_DURATION_MS));
+  }
+  scheduleProactiveRefresh(expiresInSecs);
+}
+
+export function onSessionExpired(listener: () => void): () => void {
+  sessionExpiredListeners.add(listener);
+  return () => {
+    sessionExpiredListeners.delete(listener);
+  };
+}
+
+// Hydrate valid in-memory access token immediately on page load within the 3-day window
+(() => {
+  const now = Date.now();
+  const sessionExp = getSessionExpiresAt();
+  const accessExp = getAccessExpiresAt();
+  const storedAccess = readStorage(STORAGE_KEYS.accessToken);
+  if (sessionExp > 0 && now >= sessionExp) {
+    clearAuthSession(false);
+  } else if (storedAccess && accessExp > now + 10_000) {
+    inMemoryAccessToken = storedAccess;
+    scheduleProactiveRefresh(Math.max(60, Math.floor((accessExp - now) / 1000)));
+  }
+})();
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('storage', (e) => {
+    if (e.key === STORAGE_KEYS.accessToken) {
+      inMemoryAccessToken = e.newValue;
+      if (!e.newValue && !readStorage(STORAGE_KEYS.refreshToken)) {
+        stopProactiveRefresh();
+        sessionExpiredListeners.forEach((cb) => cb());
+      }
+    }
+  });
+  window.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') {
+      const accessExp = getAccessExpiresAt();
+      if (getStoredRefreshToken() && accessExp - Date.now() < REFRESH_LEAD_MS) {
+        void ensureFreshAccessToken();
+      }
+    }
+  });
+}
 
 export function setAccessToken(token: string | null): void {
   inMemoryAccessToken = token;
+  if (token) {
+    writeStorage(STORAGE_KEYS.accessToken, token);
+  } else {
+    removeStorage(STORAGE_KEYS.accessToken);
+  }
 }
 
 export function getAccessToken(): string | null {
+  if (!inMemoryAccessToken) {
+    const now = Date.now();
+    const sessionExp = getSessionExpiresAt();
+    const accessExp = getAccessExpiresAt();
+    const stored = readStorage(STORAGE_KEYS.accessToken);
+    if (stored && accessExp > now + 5_000 && (sessionExp === 0 || sessionExp > now)) {
+      inMemoryAccessToken = stored;
+    }
+  }
   return inMemoryAccessToken;
 }
 
@@ -114,28 +274,121 @@ function buildErrorMessage(status: number, body: ApiErrorBody | null): string {
 
 export async function silentRefresh(): Promise<AuthTokenResponse | null> {
   if (refreshPromise) return refreshPromise;
-  refreshPromise = (async () => {
-    try {
-      const res = await fetch(`${API_BASE}/api/v1/auth/refresh`, {
-        method: 'POST',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({}),
-      });
-      if (!res.ok) {
-        inMemoryAccessToken = null;
+
+  const sessionExp = getSessionExpiresAt();
+  if (sessionExp > 0 && Date.now() >= sessionExp) {
+    clearAuthSession(true);
+    return null;
+  }
+
+  const runRefresh = async (): Promise<AuthTokenResponse | null> => {
+    const runFetch = async (): Promise<AuthTokenResponse | null> => {
+      const latestSessionExp = getSessionExpiresAt();
+      if (latestSessionExp > 0 && Date.now() >= latestSessionExp) {
+        clearAuthSession(true);
         return null;
       }
-      const data = (await res.json()) as AuthTokenResponse;
-      inMemoryAccessToken = data.access_token;
-      return data;
+
+      const initialRefresh = getStoredRefreshToken();
+      try {
+        const res = await fetch(`${API_BASE}/api/v1/auth/refresh`, {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(
+            initialRefresh ? { refresh_token: initialRefresh } : {}
+          ),
+        });
+        if (!res.ok) {
+          if (res.status === 401 || res.status === 403) {
+            clearAuthSession(true);
+          }
+          return null;
+        }
+        const data = (await res.json()) as AuthTokenResponse;
+        persistAuthSession(data, false);
+        return data;
+      } catch {
+        // Keep stored tokens on transient network/offline errors
+        return null;
+      }
+    };
+
+    const locks = typeof navigator !== 'undefined' ? navigator.locks : undefined;
+    if (locks?.request) {
+      return locks.request('odinmeet_auth_refresh_lock', async () => {
+        // Another tab may have just rotated the token while we waited for the lock
+        const freshAccess = readStorage(STORAGE_KEYS.accessToken);
+        const freshExp = getAccessExpiresAt();
+        if (freshAccess && freshExp > Date.now() + REFRESH_LEAD_MS) {
+          inMemoryAccessToken = freshAccess;
+          scheduleProactiveRefresh(Math.floor((freshExp - Date.now()) / 1000));
+          return null;
+        }
+        return runFetch();
+      });
+    }
+    return runFetch();
+  };
+
+  refreshPromise = runRefresh().finally(() => {
+    refreshPromise = null;
+  });
+  return refreshPromise;
+}
+
+export async function ensureFreshAccessToken(): Promise<string | null> {
+  const now = Date.now();
+  const sessionExp = getSessionExpiresAt();
+  if (sessionExp > 0 && now >= sessionExp) {
+    clearAuthSession(true);
+    return null;
+  }
+
+  const current = getAccessToken();
+  const accessExp = getAccessExpiresAt();
+  if (current && accessExp > now + REFRESH_LEAD_MS) {
+    return current;
+  }
+
+  if (getStoredRefreshToken() || !current) {
+    await silentRefresh();
+  }
+  return getAccessToken();
+}
+
+export async function bootstrapSession(): Promise<UserProfile | null> {
+  const now = Date.now();
+  const sessionExp = getSessionExpiresAt();
+  if (sessionExp > 0 && now >= sessionExp) {
+    clearAuthSession(false);
+    return null;
+  }
+
+  const token = await ensureFreshAccessToken();
+  if (token) {
+    try {
+      return await usersApi.me();
+    } catch (err) {
+      if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
+        clearAuthSession(false);
+        return null;
+      }
+    }
+  }
+
+  const refreshed = await silentRefresh();
+  if (refreshed?.user && getAccessToken()) {
+    return refreshed.user;
+  }
+  if (getAccessToken()) {
+    try {
+      return await usersApi.me();
     } catch {
       return null;
-    } finally {
-      refreshPromise = null;
     }
-  })();
-  return refreshPromise;
+  }
+  return null;
 }
 
 async function rawFetch(
@@ -219,6 +472,7 @@ export const authApi = {
       skipAuthRetry: true,
     });
     setAccessToken(data.auth.access_token);
+    persistAuthSession(data.auth, true);
     return data;
   },
 
@@ -232,7 +486,7 @@ export const authApi = {
       }),
       skipAuthRetry: true,
     });
-    setAccessToken(data.access_token);
+    persistAuthSession(data, true);
     return data;
   },
 
@@ -245,7 +499,7 @@ export const authApi = {
       }),
       skipAuthRetry: true,
     });
-    setAccessToken(data.access_token);
+    persistAuthSession(data, true);
     return data;
   },
 
@@ -316,19 +570,20 @@ export const authApi = {
         skipAuthRetry: true,
       }
     );
-    setAccessToken(data.access_token);
+    persistAuthSession(data, true);
     return data;
   },
 
   async logout(): Promise<void> {
+    const storedRefresh = getStoredRefreshToken();
     try {
       await apiFetch('/api/v1/auth/logout', {
         method: 'POST',
-        body: JSON.stringify({}),
+        body: JSON.stringify(storedRefresh ? { refresh_token: storedRefresh } : {}),
         skipAuthRetry: true,
       });
     } finally {
-      setAccessToken(null);
+      clearAuthSession(false);
     }
   },
 };

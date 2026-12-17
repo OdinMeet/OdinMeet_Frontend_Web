@@ -49,6 +49,12 @@
   color: var(--km-on-surface);
 }
 
+.km-icon-btn-sm.danger:hover {
+  border-color: #BA1A1A;
+  color: #BA1A1A;
+  background-color: rgba(186, 26, 26, 0.1);
+}
+
 .km-icon-btn-badge {
   position: absolute;
   top: -4px;
@@ -569,8 +575,28 @@ html.dark .km-chat-row.active {
   transition: opacity 120ms ease, color 120ms ease;
 }
 
+.km-row-delete-btn {
+  border: none;
+  background: transparent;
+  padding: 2px;
+  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  color: var(--km-on-surface-variant);
+  opacity: 0;
+  transition: opacity 120ms ease, color 120ms ease;
+}
+
+.km-row-delete-btn:hover {
+  color: #BA1A1A;
+}
+
 .km-chat-row:hover .km-star-btn,
 .km-chat-row:focus-within .km-star-btn,
+.km-chat-row:hover .km-row-delete-btn,
+.km-chat-row:focus-within .km-row-delete-btn,
 .km-star-btn.starred,
 .km-star-btn.always-visible {
   opacity: 1;
@@ -1414,5 +1440,12 @@ html.dark .km-msg-bubble-out {
 
   .km-composer-bar {
     padding: 10px 12px;
+  }
+}
+
+@media (hover: none) {
+  .km-row-delete-btn,
+  .km-star-btn {
+    opacity: 0.75;
   }
 }

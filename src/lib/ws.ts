@@ -1,4 +1,4 @@
-import { API_BASE, getAccessToken } from './api';
+import { API_BASE, ensureFreshAccessToken, getAccessToken } from './api';
 import type { RealtimeEnvelope } from '../types/api';
 
 export interface WsSubscription {
@@ -77,7 +77,9 @@ export function connectWebSocket(
     }
   };
 
-  const connect = () => {
+  const connect = async () => {
+    if (closedByCaller) return;
+    await ensureFreshAccessToken().catch(() => null);
     if (closedByCaller) return;
     try {
       ws = new WebSocket(buildWsUrl(path, lastEventId));
@@ -122,12 +124,12 @@ export function connectWebSocket(
       if (!closedByCaller && attempt < 6) {
         const delay = Math.min(10000, 800 * Math.pow(1.6, attempt));
         attempt += 1;
-        reconnectTimer = window.setTimeout(connect, delay);
+        reconnectTimer = window.setTimeout(() => void connect(), delay);
       }
     };
   };
 
-  connect();
+  void connect();
 
   return {
     send: (payload: unknown) => {

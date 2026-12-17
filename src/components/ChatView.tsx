@@ -258,6 +258,12 @@ export const ChatView: React.FC<ChatViewProps> = ({
   const [typingUsers, setTypingUsers] = useState<string[]>([]);
   const [uploading, setUploading] = useState(false);
   const [pendingAttachments, setPendingAttachments] = useState<Array<{ id: string; name: string }>>([]);
+  const [confirmDeleteConv, setConfirmDeleteConv] = useState<{
+    id: string;
+    title: string;
+    kind: ConversationSummary['conversation']['kind'];
+  } | null>(null);
+  const [deletingConv, setDeletingConv] = useState(false);
   const [dmPeerCache, setDmPeerCache] = useState<
     Record<string, { id: string; display_name: string; email: string; avatar_url?: string | null }>
   >({});
@@ -859,17 +865,31 @@ export const ChatView: React.FC<ChatViewProps> = ({
     [sortedConversations]
   );
 
-  const handleDeleteConversation = async () => {
-    if (!activeId) return;
+  const handleDeleteConversation = async (targetId?: string) => {
+    const idToDelete = targetId || activeId;
+    if (!idToDelete) return;
+    setDeletingConv(true);
     try {
-      await conversationsApi.remove(activeId);
+      await conversationsApi.remove(idToDelete);
+      setConfirmDeleteConv(null);
       setActivePanel('none');
+      if (idToDelete === activeId) {
+        setMessages([]);
+        const remaining = conversations.find((s) => s.conversation.id !== idToDelete);
+        if (remaining) {
+          onSelectConversation(remaining.conversation.id);
+        } else {
+          setMobilePane('list');
+        }
+      }
       onConversationsChanged();
-      setMobilePane('list');
     } catch (err) {
+      setConfirmDeleteConv(null);
       setError(
         err instanceof ApiError ? err.message : 'Unable to delete this conversation'
       );
+    } finally {
+      setDeletingConv(false);
     }
   };
 
@@ -969,6 +989,24 @@ export const ChatView: React.FC<ChatViewProps> = ({
                 className={`km-star-btn ${isFav ? 'starred' : ''}`}
               >
                 <Star size={13} fill={isFav ? 'currentColor' : 'none'} />
+              </button>
+              <button
+                type="button"
+                aria-label={`Delete ${title}`}
+                title={
+                  c.kind === 'meeting'
+                    ? 'Delete meeting chat'
+                    : c.kind === 'group'
+                      ? 'Delete or leave group'
+                      : 'Delete conversation'
+                }
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setConfirmDeleteConv({ id: c.id, title, kind: c.kind });
+                }}
+                className="km-row-delete-btn"
+              >
+                <Trash2 size={13} />
               </button>
             </div>
           </div>
@@ -1386,6 +1424,23 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
                   <button
                     type="button"
+                    className="km-icon-btn-sm danger"
+                    title={isMeetingChat ? 'Delete meeting chat' : 'Delete conversation'}
+                    aria-label={isMeetingChat ? 'Delete meeting chat' : 'Delete conversation'}
+                    onClick={() =>
+                      activeConv &&
+                      setConfirmDeleteConv({
+                        id: activeId,
+                        title: headerTitle,
+                        kind: activeConv.kind,
+                      })
+                    }
+                  >
+                    <Trash2 size={14} />
+                  </button>
+
+                  <button
+                    type="button"
                     className={`km-icon-btn-sm ${showBgPicker ? 'active' : ''}`}
                     title="Change chat wallpaper"
                     aria-label="Change chat wallpaper"
@@ -1625,7 +1680,14 @@ export const ChatView: React.FC<ChatViewProps> = ({
                       type="button"
                       className="km-pill-secondary"
                       style={{ color: '#BA1A1A', fontSize: 11.5, padding: '4px 10px' }}
-                      onClick={() => void handleDeleteConversation()}
+                      onClick={() =>
+                        activeConv &&
+                        setConfirmDeleteConv({
+                          id: activeId,
+                          title: headerTitle,
+                          kind: activeConv.kind,
+                        })
+                      }
                     >
                       <Trash2 size={12} />
                       <span>Delete Chat</span>
@@ -2279,6 +2341,90 @@ export const ChatView: React.FC<ChatViewProps> = ({
           </main>
         </div>
       </div>
+
+      {/* Delete Conversation / Meeting Chat Confirmation Modal */}
+      {confirmDeleteConv && (
+        <div
+          className="km-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Confirm delete conversation"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !deletingConv) {
+              setConfirmDeleteConv(null);
+            }
+          }}
+        >
+          <div className="km-modal-card km-popover" style={{ maxWidth: 420 }}>
+            <div className="km-modal-head">
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <Trash2 size={18} style={{ color: '#BA1A1A' }} />
+                <h3
+                  style={{
+                    margin: 0,
+                    fontFamily: 'Outfit, sans-serif',
+                    fontSize: 16,
+                    fontWeight: 600,
+                  }}
+                >
+                  {confirmDeleteConv.kind === 'meeting'
+                    ? 'Delete Meeting Chat?'
+                    : confirmDeleteConv.kind === 'group'
+                      ? 'Delete Group Chat?'
+                      : 'Delete Conversation?'}
+                </h3>
+              </div>
+              <button
+                type="button"
+                disabled={deletingConv}
+                onClick={() => setConfirmDeleteConv(null)}
+                aria-label="Cancel delete"
+                className="km-icon-btn-sm"
+              >
+                <X size={14} />
+              </button>
+            </div>
+
+            <p style={{ margin: 0, fontSize: 13, lineHeight: 1.5 }} className="km-muted">
+              {confirmDeleteConv.kind === 'group' ? (
+                <>
+                  Remove <strong>{confirmDeleteConv.title}</strong> from your chat list. If you
+                  are the group owner, this removes the group; otherwise you leave the group.
+                </>
+              ) : (
+                <>
+                  Remove <strong>{confirmDeleteConv.title}</strong> and clear its prior messages
+                  from your view. Other participants will keep their copy.
+                </>
+              )}
+            </p>
+
+            <div className="km-modal-actions" style={{ justifyContent: 'flex-end' }}>
+              <button
+                type="button"
+                disabled={deletingConv}
+                onClick={() => setConfirmDeleteConv(null)}
+                className="km-pill-secondary"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={deletingConv}
+                onClick={() => void handleDeleteConversation(confirmDeleteConv.id)}
+                className="km-pill-primary"
+                style={{
+                  backgroundColor: '#BA1A1A',
+                  borderColor: '#BA1A1A',
+                  color: '#FFFFFF',
+                }}
+              >
+                {deletingConv ? 'Deleting…' : 'Delete'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

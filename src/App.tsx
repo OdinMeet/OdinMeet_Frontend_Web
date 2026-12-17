@@ -3,12 +3,12 @@ import { Phone, PhoneOff, Video, X } from 'lucide-react';
 import {
   ApiError,
   authApi,
+  bootstrapSession,
   calendarApi,
   callsApi,
   conversationsApi,
-  getAccessToken,
   meetingsApi,
-  silentRefresh,
+  onSessionExpired,
   usersApi,
   workspacesApi,
 } from './lib/api';
@@ -157,15 +157,23 @@ export default function App() {
     }
   }, []);
 
-  // Boot: attempt silent cookie refresh on mount
+  // Boot: restore persistent 3-day session (access token + refresh token fallback)
   useEffect(() => {
     let active = true;
+    const unsubscribe = onSessionExpired(() => {
+      if (!active) return;
+      setUser(null);
+      setActiveJoinData(null);
+      setActiveCall(null);
+      setView('hub');
+    });
+
     const boot = async () => {
       try {
-        const refreshed = await silentRefresh();
-        if (refreshed?.user && getAccessToken() && active) {
-          setUser(refreshed.user);
-          await loadStudioData(refreshed.user);
+        const me = await bootstrapSession();
+        if (me && active) {
+          setUser(me);
+          await loadStudioData(me);
         }
       } catch {
         // User remains unauthenticated
@@ -176,6 +184,7 @@ export default function App() {
     void boot();
     return () => {
       active = false;
+      unsubscribe();
     };
   }, [loadStudioData]);
 
