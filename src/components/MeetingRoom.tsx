@@ -3067,22 +3067,14 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
                   )}
 
                   {chatShowGif && (
-                    <div
-                      style={{
-                        padding: '8px 12px',
-                        borderTop: '1px solid rgba(255,255,255,0.08)',
-                        background: 'rgba(255,255,255,0.04)',
+                    <GiphyPicker
+                      compact
+                      darkSurface
+                      onSelect={(url) => {
+                        setChatSelectedGif(url);
+                        setChatShowGif(false);
                       }}
-                    >
-                      <GiphyPicker
-                        compact
-                        darkSurface
-                        onSelect={(url) => {
-                          setChatSelectedGif(url);
-                          setChatShowGif(false);
-                        }}
-                      />
-                    </div>
+                    />
                   )}
 
                   <form

@@ -2203,14 +2203,12 @@ export const ChatView: React.FC<ChatViewProps> = ({
             )}
 
             {showGifPicker && (
-              <div className="km-composer-tray">
-                <GiphyPicker
-                  onSelect={(url) => {
-                    setSelectedGif(url);
-                    setShowGifPicker(false);
-                  }}
-                />
-              </div>
+              <GiphyPicker
+                onSelect={(url) => {
+                  setSelectedGif(url);
+                  setShowGifPicker(false);
+                }}
+              />
             )}
 
             {/* Bottom Composer Bar */}

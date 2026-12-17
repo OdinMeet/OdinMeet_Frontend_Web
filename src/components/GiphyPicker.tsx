@@ -1,7 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Search, Sparkles } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Search, Sparkles } from 'lucide-react';
 import { gifsApi } from '../lib/api';
 import type { GiphyItem } from '../types/api';
+
+const PAGE_SIZE = 4;
 
 const FALLBACK_GIPHY_GIFS: GiphyItem[] = [
   {
@@ -84,8 +86,13 @@ export const GiphyPicker: React.FC<GiphyPickerProps> = ({
   const [configured, setConfigured] = useState<boolean>(true);
   const [loading, setLoading] = useState<boolean>(false);
   const [errMsg, setErrMsg] = useState<string | null>(null);
+  const [page, setPage] = useState<number>(0);
 
   const pastedGifUrl = useMemo(() => parseDirectGiphyUrl(query), [query]);
+
+  useEffect(() => {
+    setPage(0);
+  }, [query]);
 
   useEffect(() => {
     if (pastedGifUrl) return;
@@ -94,11 +101,12 @@ export const GiphyPicker: React.FC<GiphyPickerProps> = ({
       setLoading(true);
       setErrMsg(null);
       gifsApi
-        .search(query, compact ? 18 : 24)
+        .search(query, 24)
         .then((res) => {
           if (cancelled) return;
           setConfigured(res.configured);
           setItems(res.items);
+          setPage(0);
         })
         .catch(() => {
           if (!cancelled) {
@@ -114,7 +122,7 @@ export const GiphyPicker: React.FC<GiphyPickerProps> = ({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [query, compact, pastedGifUrl]);
+  }, [query, pastedGifUrl]);
 
   const visibleItems = useMemo(() => {
     if (configured && items.length > 0) return items;
@@ -127,19 +135,30 @@ export const GiphyPicker: React.FC<GiphyPickerProps> = ({
     return items;
   }, [configured, items, query]);
 
+  const totalPages = Math.max(1, Math.ceil(visibleItems.length / PAGE_SIZE));
+  const safePage = Math.min(page, totalPages - 1);
+  const pageItems = useMemo(
+    () => visibleItems.slice(safePage * PAGE_SIZE, safePage * PAGE_SIZE + PAGE_SIZE),
+    [visibleItems, safePage]
+  );
+  const cardHeight = compact ? 92 : 124;
+
   return (
     <div
       style={{
+        width: '100%',
+        boxSizing: 'border-box',
         display: 'flex',
         flexDirection: 'column',
-        gap: 8,
-        padding: compact ? '8px 10px' : '10px 14px',
+        gap: 10,
+        padding: compact ? '10px 12px' : '12px 18px',
         borderTop: darkSurface
           ? '1px solid rgba(255,255,255,0.08)'
           : '1px solid var(--km-outline-variant)',
         background: darkSurface
           ? 'rgba(255,255,255,0.04)'
           : 'var(--km-surface-container-low)',
+        flexShrink: 0,
       }}
     >
       <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -182,6 +201,69 @@ export const GiphyPicker: React.FC<GiphyPickerProps> = ({
             }}
           />
         </div>
+        {totalPages > 1 && (
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+            <button
+              type="button"
+              onClick={() => setPage((p) => Math.max(0, p - 1))}
+              disabled={safePage === 0}
+              aria-label="Previous GIFs"
+              style={{
+                width: 24,
+                height: 24,
+                borderRadius: 9999,
+                border: darkSurface
+                  ? '1px solid rgba(255,255,255,0.16)'
+                  : '1px solid var(--km-outline-variant)',
+                background: 'transparent',
+                color: darkSurface ? '#F5F2EA' : 'var(--km-on-surface)',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                cursor: safePage === 0 ? 'default' : 'pointer',
+                opacity: safePage === 0 ? 0.35 : 1,
+                padding: 0,
+              }}
+            >
+              <ChevronLeft size={13} />
+            </button>
+            <span
+              style={{
+                fontSize: 10.5,
+                minWidth: 28,
+                textAlign: 'center',
+                color: darkSurface ? '#D0C5B2' : 'var(--km-on-surface-variant)',
+              }}
+            >
+              {safePage + 1}/{totalPages}
+            </span>
+            <button
+              type="button"
+              onClick={() => setPage((p) => Math.min(totalPages - 1, p + 1))}
+              disabled={safePage >= totalPages - 1}
+              aria-label="Next GIFs"
+              style={{
+                width: 24,
+                height: 24,
+                borderRadius: 9999,
+                border: darkSurface
+                  ? '1px solid rgba(255,255,255,0.16)'
+                  : '1px solid var(--km-outline-variant)',
+                background: 'transparent',
+                color: darkSurface ? '#F5F2EA' : 'var(--km-on-surface)',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                cursor: safePage >= totalPages - 1 ? 'default' : 'pointer',
+                opacity: safePage >= totalPages - 1 ? 0.35 : 1,
+                padding: 0,
+              }}
+            >
+              <ChevronRight size={13} />
+            </button>
+          </div>
+        )}
+
         <span
           style={{
             display: 'inline-flex',
@@ -245,11 +327,10 @@ export const GiphyPicker: React.FC<GiphyPickerProps> = ({
       <div
         style={{
           display: 'grid',
-          gridTemplateColumns: compact ? 'repeat(2, minmax(0, 1fr))' : 'repeat(3, minmax(0, 1fr))',
-          gap: 6,
-          maxHeight: compact ? 180 : 220,
-          overflowY: 'auto',
-          paddingRight: 2,
+          gridTemplateColumns: compact
+            ? 'repeat(2, minmax(0, 1fr))'
+            : 'repeat(auto-fit, minmax(135px, 1fr))',
+          gap: 10,
         }}
       >
         {loading ? (
@@ -264,7 +345,7 @@ export const GiphyPicker: React.FC<GiphyPickerProps> = ({
           >
             Searching Giphy…
           </div>
-        ) : visibleItems.length === 0 ? (
+        ) : pageItems.length === 0 ? (
           <div
             style={{
               gridColumn: '1 / -1',
@@ -277,21 +358,26 @@ export const GiphyPicker: React.FC<GiphyPickerProps> = ({
             No matching GIFs found.
           </div>
         ) : (
-          visibleItems.map((g) => (
+          pageItems.map((g) => (
             <button
               key={g.id}
               type="button"
               onClick={() => onSelect(g.gif_url)}
               title={g.title || 'Send GIF'}
               style={{
+                display: 'block',
+                width: '100%',
+                height: cardHeight,
+                minHeight: cardHeight,
                 padding: 3,
-                borderRadius: 8,
+                borderRadius: 10,
                 border: darkSurface
-                  ? '1px solid rgba(255,255,255,0.12)'
+                  ? '1px solid rgba(255,255,255,0.14)'
                   : '1px solid var(--km-outline-variant)',
                 background: darkSurface ? 'rgba(0,0,0,0.3)' : 'var(--km-surface-container-lowest)',
                 cursor: 'pointer',
                 overflow: 'hidden',
+                boxSizing: 'border-box',
               }}
             >
               <img
@@ -300,9 +386,9 @@ export const GiphyPicker: React.FC<GiphyPickerProps> = ({
                 loading="lazy"
                 style={{
                   width: '100%',
-                  height: compact ? 64 : 78,
+                  height: '100%',
                   objectFit: 'cover',
-                  borderRadius: 6,
+                  borderRadius: 7,
                   display: 'block',
                 }}
               />
