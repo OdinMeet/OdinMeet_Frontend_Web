@@ -258,6 +258,11 @@ export const ChatView: React.FC<ChatViewProps> = ({
   const [typingUsers, setTypingUsers] = useState<string[]>([]);
   const [uploading, setUploading] = useState(false);
   const [pendingAttachments, setPendingAttachments] = useState<Array<{ id: string; name: string }>>([]);
+  const [dmPeerCache, setDmPeerCache] = useState<
+    Record<string, { id: string; display_name: string; email: string; avatar_url?: string | null }>
+  >({});
+  const fetchedDmIdsRef = useRef<Set<string>>(new Set());
+  const [lastPreviewMap, setLastPreviewMap] = useState<Record<string, string>>({});
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const scrollEndRef = useRef<HTMLDivElement>(null);
@@ -674,19 +679,33 @@ export const ChatView: React.FC<ChatViewProps> = ({
     return null;
   }, [activeConv, members, currentUser.id, users]);
 
-  const headerTitle =
-    activeConv?.title ||
-    peerMember?.display_name ||
-    (activeConv?.kind === 'direct' || activeConv?.kind === 'dm'
-      ? 'Direct Message'
-      : 'Studio Group');
 
-
-  const resolveConvPeer = useCallback(
-    (summary: ConversationSummary): UserProfile | null => {
+  const resolvedPeerProfile = useCallback(
+    (
+      summary: ConversationSummary
+    ): { id: string; display_name: string; email: string; avatar_url?: string | null } | null => {
       const c = summary.conversation;
       if (c.kind !== 'direct' && c.kind !== 'dm') return null;
-      if (c.id === activeId && peerMember) return peerMember;
+      if (c.id === activeId && peerMember) {
+        return {
+          id: peerMember.id,
+          display_name: peerMember.display_name,
+          email: peerMember.email,
+          avatar_url: peerMember.avatar_url,
+        };
+      }
+      if (c.id === activeId && members.length > 0) {
+        const otherM = members.find((m) => m.user_id !== currentUser.id);
+        if (otherM) {
+          return {
+            id: otherM.user_id,
+            display_name: otherM.display_name,
+            email: otherM.email,
+            avatar_url: otherM.avatar_url,
+          };
+        }
+      }
+      if (dmPeerCache[c.id]) return dmPeerCache[c.id];
       if (c.dm_pair_key) {
         const byPair = users.find(
           (u) => u.id !== currentUser.id && c.dm_pair_key?.includes(u.id)
@@ -700,24 +719,107 @@ export const ChatView: React.FC<ChatViewProps> = ({
         if (byTitle) return byTitle;
       }
       if (c.created_by && c.created_by !== currentUser.id) {
-        return userNameMap.get(c.created_by) || null;
+        const creator = userNameMap.get(c.created_by);
+        if (creator) return creator;
       }
       return null;
     },
-    [activeId, peerMember, users, currentUser.id, userNameMap]
+    [activeId, peerMember, members, currentUser.id, dmPeerCache, users, userNameMap]
   );
+
+  // Resolve DM participant details (name, avatar, hover email) for sidebar conversations
+  useEffect(() => {
+    const unresolved = conversations
+      .filter((s) => s.conversation.kind === 'direct' || s.conversation.kind === 'dm')
+      .filter((s) => !resolvedPeerProfile(s) && !fetchedDmIdsRef.current.has(s.conversation.id))
+      .slice(0, 20);
+
+    if (unresolved.length === 0) return;
+    let cancelled = false;
+    unresolved.forEach((s) => fetchedDmIdsRef.current.add(s.conversation.id));
+
+    void Promise.all(
+      unresolved.map(async (s) => {
+        try {
+          const list = await conversationsApi.members(s.conversation.id);
+          const other = list.find((m) => m.user_id !== currentUser.id);
+          if (other) {
+            return {
+              convId: s.conversation.id,
+              peer: {
+                id: other.user_id,
+                display_name: other.display_name,
+                email: other.email,
+                avatar_url: other.avatar_url,
+              },
+            };
+          }
+        } catch {
+          // ignore per-row fetch failures
+        }
+        return null;
+      })
+    ).then((results) => {
+      if (cancelled) return;
+      const updates: Record<
+        string,
+        { id: string; display_name: string; email: string; avatar_url?: string | null }
+      > = {};
+      for (const r of results) {
+        if (r) updates[r.convId] = r.peer;
+      }
+      if (Object.keys(updates).length > 0) {
+        setDmPeerCache((prev) => ({ ...prev, ...updates }));
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [conversations, currentUser.id, resolvedPeerProfile]);
+
+  // Keep latest message snippet synced per conversation
+  useEffect(() => {
+    if (!activeId || messages.length === 0) return;
+    const last = messages[messages.length - 1];
+    const snippet =
+      last.body?.trim() || (last.attachments?.length ? 'Shared an attachment' : 'New message');
+    setLastPreviewMap((prev) =>
+      prev[activeId] === snippet ? prev : { ...prev, [activeId]: snippet }
+    );
+  }, [activeId, messages]);
+
+  const activePeerProfile = useMemo(() => {
+    if (peerMember) {
+      return {
+        id: peerMember.id,
+        display_name: peerMember.display_name,
+        email: peerMember.email,
+        avatar_url: peerMember.avatar_url,
+      };
+    }
+    if (activeSummary) return resolvedPeerProfile(activeSummary);
+    return null;
+  }, [peerMember, activeSummary, resolvedPeerProfile]);
+
+  const headerTitle =
+    activeConv?.title ||
+    activePeerProfile?.display_name ||
+    (activeConv?.kind === 'direct' || activeConv?.kind === 'dm'
+      ? 'Direct Message'
+      : 'Studio Group');
 
   const convDisplayTitle = useCallback(
     (summary: ConversationSummary): string => {
       const c = summary.conversation;
       if (c.title?.trim()) return c.title;
-      const peer = resolveConvPeer(summary);
+      const peer = resolvedPeerProfile(summary);
       if (peer?.display_name) return peer.display_name;
       if (c.kind === 'direct' || c.kind === 'dm') return 'Direct Message';
       if (c.kind === 'meeting') return 'Meeting Chat';
       return 'Studio Group';
     },
-    [resolveConvPeer]
+    [resolvedPeerProfile]
   );
 
   const sortedConversations = useMemo(() => {
@@ -731,14 +833,16 @@ export const ChatView: React.FC<ChatViewProps> = ({
       .filter((summary) => {
         if (!q) return true;
         const title = convDisplayTitle(summary).toLowerCase();
-        const peer = resolveConvPeer(summary);
+        const peer = resolvedPeerProfile(summary);
+        const snippet = (lastPreviewMap[summary.conversation.id] || '').toLowerCase();
         return (
           title.includes(q) ||
           (peer?.email || '').toLowerCase().includes(q) ||
+          snippet.includes(q) ||
           summary.conversation.kind.toLowerCase().includes(q)
         );
       });
-  }, [conversations, sidebarQuery, convDisplayTitle, resolveConvPeer]);
+  }, [conversations, sidebarQuery, convDisplayTitle, resolvedPeerProfile, lastPreviewMap]);
 
   const favouriteConvs = useMemo(
     () => sortedConversations.filter((s) => favIds.includes(s.conversation.id)),
@@ -755,12 +859,6 @@ export const ChatView: React.FC<ChatViewProps> = ({
     [sortedConversations]
   );
 
-  const latestActivePreview = useMemo(() => {
-    if (messages.length === 0) return null;
-    const last = messages[messages.length - 1];
-    return last.body || (last.attachments?.length ? 'Shared an attachment' : 'New message');
-  }, [messages]);
-
   const handleDeleteConversation = async () => {
     if (!activeId) return;
     try {
@@ -775,6 +873,13 @@ export const ChatView: React.FC<ChatViewProps> = ({
     }
   };
 
+  const formatPresenceStatus = (status: string): string => {
+    if (status === 'online') return 'Available';
+    if (status === 'away') return 'Away';
+    if (status === 'busy' || status === 'dnd') return 'Busy';
+    return 'Offline';
+  };
+
   const renderSidebarRow = (
     summary: ConversationSummary,
     keyPrefix: string,
@@ -784,20 +889,21 @@ export const ChatView: React.FC<ChatViewProps> = ({
     const isActive = c.id === activeId;
     const isFav = favIds.includes(c.id);
     const title = convDisplayTitle(summary);
-    const peer = resolveConvPeer(summary);
+    const peer = resolvedPeerProfile(summary);
     const peerPresence = peer ? String(presenceMap[peer.id] || 'offline') : 'offline';
     const isPeerOnline = peer ? peerPresence !== 'offline' : false;
     const timeLabel = formatSidebarTime(c.updated_at || c.created_at);
+
+    // Never expose raw user email in chat list view; email is shown on profile avatar hover.
     const snippet =
-      isActive && latestActivePreview
-        ? latestActivePreview
-        : c.kind === 'meeting'
-          ? 'Meeting thread • Call & notes'
-          : peer?.email
-            ? peer.email
-            : c.kind === 'group'
-              ? 'Studio group conversation'
-              : 'Direct studio conversation';
+      lastPreviewMap[c.id] ||
+      (c.kind === 'meeting'
+        ? 'Meeting thread • Call & notes'
+        : c.kind === 'group'
+          ? 'Studio group conversation'
+          : peer
+            ? `${formatPresenceStatus(peerPresence)} • Direct chat`
+            : 'Direct studio conversation');
 
     return (
       <div
@@ -815,47 +921,42 @@ export const ChatView: React.FC<ChatViewProps> = ({
             setMobilePane('thread');
           }
         }}
-        className={`km-chat-row group ${isActive ? 'active' : ''}`}
+        className={`km-chat-row ${isActive ? 'active' : ''}`}
       >
         {isMeetingBadge ? (
-          <div
-            className="w-9 h-9 rounded-full shrink-0 flex items-center justify-center"
-            style={{ backgroundColor: 'var(--odin-yellow)', color: 'var(--odin-ink)' }}
-          >
+          <div className="km-chat-row-meeting-badge" aria-hidden="true">
             <Users size={16} />
           </div>
         ) : (
-          <Avatar
-            name={title}
-            avatarUrl={peer?.avatar_url}
-            size={36}
-            online={isPeerOnline}
-          />
+          <div
+            className="km-avatar-hover-wrap"
+            title={peer?.email || title}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <Avatar
+              name={title}
+              avatarUrl={peer?.avatar_url}
+              size={36}
+              online={isPeerOnline}
+            />
+            {peer?.email && (
+              <span className="km-avatar-email-tip" role="tooltip">
+                {peer.email}
+              </span>
+            )}
+          </div>
         )}
 
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center justify-between gap-2">
-            <span
-              className="font-headline font-semibold text-[13px] truncate"
-              style={{ color: 'var(--km-on-surface)' }}
-            >
-              {title}
-            </span>
-            <span className="text-[11px] km-muted shrink-0">{timeLabel}</span>
+        <div className="km-chat-row-content">
+          <div className="km-chat-row-top">
+            <span className="km-chat-row-name">{title}</span>
+            <span className="km-chat-row-time">{timeLabel}</span>
           </div>
-          <div className="flex items-center justify-between gap-1.5 mt-0.5">
-            <span className="text-[11.5px] km-muted truncate">{snippet}</span>
-            <div className="flex items-center gap-1 shrink-0">
+          <div className="km-chat-row-bottom">
+            <span className="km-chat-row-snippet">{snippet}</span>
+            <div className="km-chat-row-meta">
               {summary.unread_count > 0 && (
-                <span
-                  className="font-mono text-[10px] font-bold px-1.5 py-0.2 rounded-full"
-                  style={{
-                    backgroundColor: 'var(--odin-yellow)',
-                    color: 'var(--odin-ink)',
-                  }}
-                >
-                  {summary.unread_count}
-                </span>
+                <span className="km-chat-unread-pill">{summary.unread_count}</span>
               )}
               <button
                 type="button"
@@ -865,14 +966,9 @@ export const ChatView: React.FC<ChatViewProps> = ({
                   e.stopPropagation();
                   toggleFavourite(c.id);
                 }}
-                className={`p-0.5 rounded transition-opacity ${
-                  isFav ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 focus:opacity-100'
-                }`}
-                style={{
-                  color: isFav ? 'var(--odin-yellow)' : 'var(--km-on-surface-variant)',
-                }}
+                className={`km-star-btn ${isFav ? 'starred' : ''}`}
               >
-                <Star size={12} fill={isFav ? 'currentColor' : 'none'} />
+                <Star size={13} fill={isFav ? 'currentColor' : 'none'} />
               </button>
             </div>
           </div>
@@ -884,10 +980,26 @@ export const ChatView: React.FC<ChatViewProps> = ({
   const activeConvSummary = conversations.find((s) => s.conversation.id === activeId);
   const isGroup = activeConv?.kind === 'group';
   const isMeetingChat = activeConv?.kind === 'meeting';
-  const activePeerPresence = peerMember
-    ? String(presenceMap[peerMember.id] || 'available')
+  const activePeerPresence = activePeerProfile
+    ? String(presenceMap[activePeerProfile.id] || 'offline')
     : null;
   const activeIsFav = Boolean(activeId && favIds.includes(activeId));
+
+  const handleCallTrigger = (callType: 'audio' | 'video' | 'screen') => {
+    if (!activeId) return;
+    if (peerMember) {
+      onStartDirectCall(peerMember, callType, activeId);
+    } else if (activePeerProfile) {
+      const matchedUser = users.find((u) => u.id === activePeerProfile.id);
+      if (matchedUser) {
+        onStartDirectCall(matchedUser, callType, activeId);
+      } else {
+        onStartGroupCall(activeId, callType);
+      }
+    } else {
+      onStartGroupCall(activeId, callType);
+    }
+  };
 
   return (
     <div id="app-root" className="km-studio-shell">
@@ -909,7 +1021,8 @@ export const ChatView: React.FC<ChatViewProps> = ({
       <div className="km-global-search-wrap">
         <div className="km-global-search-pill">
           <span
-            className="material-symbols-outlined text-[18px] km-muted shrink-0"
+            className="material-symbols-outlined km-muted"
+            style={{ fontSize: 18, flexShrink: 0 }}
             aria-hidden="true"
           >
             search
@@ -927,7 +1040,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
               type="button"
               onClick={() => setSidebarQuery('')}
               aria-label="Clear filter"
-              className="km-muted hover:opacity-80"
+              className="km-clear-search-btn"
             >
               <X size={14} />
             </button>
@@ -958,25 +1071,12 @@ export const ChatView: React.FC<ChatViewProps> = ({
           {/* Left Chats List Sidebar */}
           <aside className="km-chats-sidebar" aria-label="Conversations list">
             <div className="km-chats-sidebar-head">
-              <div className="flex items-center gap-2">
-                <h1
-                  className="font-headline font-semibold text-[16px] m-0"
-                  style={{ color: 'var(--km-on-surface)' }}
-                >
-                  Chats
-                </h1>
-                <span
-                  className="font-mono text-[11px] font-semibold px-2 py-0.5 rounded-full"
-                  style={{
-                    backgroundColor: 'var(--odin-yellow)',
-                    color: 'var(--odin-ink)',
-                  }}
-                >
-                  {sortedConversations.length}
-                </span>
+              <div className="km-chats-head-title">
+                <h1>Chats</h1>
+                <span className="km-badge-yellow">{sortedConversations.length}</span>
               </div>
 
-              <div className="relative flex items-center gap-1">
+              <div className="km-chats-head-actions">
                 <button
                   type="button"
                   onClick={() => setShowDmPicker((v) => !v)}
@@ -997,20 +1097,19 @@ export const ChatView: React.FC<ChatViewProps> = ({
                 </button>
 
                 {showDmPicker && (
-                  <div className="km-popover absolute right-0 top-9 w-60 rounded-xl p-2 shadow-xl z-30">
-                    <div className="flex items-center justify-between px-2 py-1 mb-1 border-b border-[var(--km-outline-variant)]">
-                      <span className="font-label text-[11px] font-semibold km-muted">
-                        Message teammate
-                      </span>
+                  <div className="km-popover km-dm-picker-pop">
+                    <div className="km-dm-picker-head">
+                      <span>Message teammate</span>
                       <button
                         type="button"
                         onClick={() => setShowDmPicker(false)}
-                        className="km-muted hover:opacity-80"
+                        className="km-clear-search-btn"
+                        aria-label="Close teammate picker"
                       >
-                        <X size={12} />
+                        <X size={13} />
                       </button>
                     </div>
-                    <div className="max-h-52 overflow-y-auto flex flex-col gap-0.5">
+                    <div className="km-dm-picker-list">
                       {users
                         .filter((u) => u.id !== currentUser.id)
                         .map((u) => (
@@ -1022,15 +1121,23 @@ export const ChatView: React.FC<ChatViewProps> = ({
                               setMobilePane('thread');
                               onSelectPerson(u.id);
                             }}
-                            className="flex items-center gap-2 w-full text-left px-2 py-1.5 rounded-lg hover:bg-[var(--km-surface-container)]"
+                            className="km-dm-picker-row"
                           >
-                            <Avatar
-                              name={u.display_name}
-                              avatarUrl={u.avatar_url}
-                              size={24}
-                              online={presenceMap[u.id] !== 'offline'}
-                            />
-                            <span className="text-[12.5px] font-medium truncate">
+                            <span className="km-avatar-hover-wrap" title={u.email}>
+                              <Avatar
+                                name={u.display_name}
+                                avatarUrl={u.avatar_url}
+                                size={24}
+                                online={presenceMap[u.id] !== 'offline'}
+                              />
+                            </span>
+                            <span
+                              style={{
+                                overflow: 'hidden',
+                                textOverflow: 'ellipsis',
+                                whiteSpace: 'nowrap',
+                              }}
+                            >
                               {u.display_name}
                             </span>
                           </button>
@@ -1044,56 +1151,50 @@ export const ChatView: React.FC<ChatViewProps> = ({
             <div className="km-chats-list-scroll">
               {/* ☆ FAVOURITES */}
               {favouriteConvs.length > 0 && (
-                <div className="mb-2">
+                <div className="km-chat-group">
                   <div className="km-chat-group-label">
-                    <span className="flex items-center gap-1">
+                    <span className="km-chat-group-label-left">
                       <Star size={11} />
                       <span>Favourites</span>
                     </span>
                     <span>{favouriteConvs.length}</span>
                   </div>
-                  <div className="flex flex-col gap-0.5">
-                    {favouriteConvs.map((s) =>
-                      renderSidebarRow(s, 'fav', s.conversation.kind === 'meeting')
-                    )}
-                  </div>
+                  {favouriteConvs.map((s) =>
+                    renderSidebarRow(s, 'fav', s.conversation.kind === 'meeting')
+                  )}
                 </div>
               )}
 
               {/* CHATS (NEW TO OLD) */}
-              <div className="mb-2">
+              <div className="km-chat-group">
                 <div className="km-chat-group-label">
                   <span>Chats (New to Old)</span>
                   <span>{regularConvs.length}</span>
                 </div>
                 {regularConvs.length === 0 ? (
-                  <div className="px-2 py-2 text-[12px] km-muted">
+                  <div className="km-muted" style={{ padding: '6px 8px', fontSize: 12 }}>
                     No direct or group chats yet.
                   </div>
                 ) : (
-                  <div className="flex flex-col gap-0.5">
-                    {regularConvs.map((s) => renderSidebarRow(s, 'chat', false))}
-                  </div>
+                  regularConvs.map((s) => renderSidebarRow(s, 'chat', false))
                 )}
               </div>
 
               {/* MEETING CHATS */}
-              <div>
+              <div className="km-chat-group">
                 <div className="km-chat-group-label">
-                  <span className="flex items-center gap-1">
+                  <span className="km-chat-group-label-left">
                     <Users size={11} />
                     <span>Meeting Chats</span>
                   </span>
                   <span>{meetingConvs.length}</span>
                 </div>
                 {meetingConvs.length === 0 ? (
-                  <div className="px-2 py-2 text-[12px] km-muted">
+                  <div className="km-muted" style={{ padding: '6px 8px', fontSize: 12 }}>
                     No meeting threads yet.
                   </div>
                 ) : (
-                  <div className="flex flex-col gap-0.5">
-                    {meetingConvs.map((s) => renderSidebarRow(s, 'mtg', true))}
-                  </div>
+                  meetingConvs.map((s) => renderSidebarRow(s, 'mtg', true))
                 )}
               </div>
             </div>
@@ -1102,13 +1203,13 @@ export const ChatView: React.FC<ChatViewProps> = ({
           {/* Right Active Conversation Thread */}
           <main className="km-chat-main" aria-label="Active conversation">
             {/* Conversation Top Bar */}
-            <div className="km-chat-conv-head flex-wrap">
-              <div className="flex items-center gap-2.5 min-w-0">
+            <div className="km-chat-conv-head">
+              <div className="km-chat-head-left">
                 <button
                   type="button"
                   onClick={() => setMobilePane('list')}
-                  className="km-mobile-back-chats km-pill-secondary text-[12px]"
-                  style={{ padding: '4px 10px' }}
+                  className="km-mobile-back-chats km-pill-secondary"
+                  style={{ fontSize: 12, padding: '5px 10px' }}
                 >
                   <ArrowLeft size={13} />
                   <span>Chats</span>
@@ -1117,60 +1218,55 @@ export const ChatView: React.FC<ChatViewProps> = ({
                 {activeId ? (
                   <>
                     {isMeetingChat ? (
-                      <div
-                        className="w-10 h-10 rounded-full shrink-0 flex items-center justify-center"
-                        style={{
-                          backgroundColor: 'var(--odin-yellow)',
-                          color: 'var(--odin-ink)',
-                        }}
-                      >
+                      <div className="km-chat-row-meeting-badge" style={{ width: 40, height: 40 }}>
                         <Users size={18} />
                       </div>
                     ) : (
-                      <Avatar
-                        name={headerTitle}
-                        avatarUrl={peerMember?.avatar_url}
-                        size={40}
-                        online={Boolean(
-                          peerMember && presenceMap[peerMember.id] !== 'offline'
+                      <div
+                        className="km-avatar-hover-wrap bottom-tip"
+                        title={activePeerProfile?.email || headerTitle}
+                      >
+                        <Avatar
+                          name={headerTitle}
+                          avatarUrl={activePeerProfile?.avatar_url}
+                          size={40}
+                          online={Boolean(
+                            activePeerProfile &&
+                              presenceMap[activePeerProfile.id] !== 'offline'
+                          )}
+                        />
+                        {activePeerProfile?.email && (
+                          <span className="km-avatar-email-tip" role="tooltip">
+                            {activePeerProfile.email}
+                          </span>
                         )}
-                      />
+                      </div>
                     )}
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1.5">
-                        <h2
-                          className="font-headline font-semibold text-[15px] truncate m-0"
-                          style={{ color: 'var(--km-on-surface)' }}
-                        >
-                          {headerTitle}
-                        </h2>
-                        {peerMember && presenceMap[peerMember.id] !== 'offline' && (
-                          <span
-                            className="w-2 h-2 rounded-full shrink-0"
-                            style={{ backgroundColor: '#15803D' }}
-                            title={activePeerPresence || 'available'}
-                          />
-                        )}
+                    <div className="km-chat-head-info">
+                      <div className="km-chat-head-title-row">
+                        <h2 className="km-chat-head-title">{headerTitle}</h2>
+                        {activePeerProfile &&
+                          presenceMap[activePeerProfile.id] !== 'offline' && (
+                            <span
+                              className="km-chat-presence-dot"
+                              title={formatPresenceStatus(activePeerPresence || 'online')}
+                            />
+                          )}
                         <button
                           type="button"
                           onClick={() => activeId && toggleFavourite(activeId)}
                           title={activeIsFav ? 'Remove from Favourites' : 'Star conversation'}
                           aria-label={activeIsFav ? 'Unstar conversation' : 'Star conversation'}
-                          className="p-0.5 rounded km-muted hover:opacity-90"
-                          style={{
-                            color: activeIsFav ? 'var(--odin-yellow)' : undefined,
-                          }}
+                          className={`km-star-btn always-visible ${activeIsFav ? 'starred' : ''}`}
                         >
                           <Star size={13} fill={activeIsFav ? 'currentColor' : 'none'} />
                         </button>
                       </div>
-                      <div className="text-[12px] km-muted truncate">
+                      <div className="km-chat-head-sub">
                         {typingUsers.length > 0
                           ? `${typingUsers.join(', ')} typing…`
-                          : peerMember
-                            ? `${(activePeerPresence || 'available').replace(/^./, (ch) =>
-                                ch.toUpperCase()
-                              )} • ${peerMember.email}`
+                          : activePeerProfile
+                            ? `${formatPresenceStatus(activePeerPresence || 'offline')} • Direct conversation`
                             : isMeetingChat
                               ? `Meeting Chat • ${members.length || 1} participant${
                                   members.length === 1 ? '' : 's'
@@ -1182,14 +1278,9 @@ export const ChatView: React.FC<ChatViewProps> = ({
                     </div>
                   </>
                 ) : (
-                  <div>
-                    <h2
-                      className="font-headline font-semibold text-[15px] m-0"
-                      style={{ color: 'var(--km-on-surface)' }}
-                    >
-                      Select a conversation
-                    </h2>
-                    <div className="text-[12px] km-muted">
+                  <div className="km-chat-head-info">
+                    <h2 className="km-chat-head-title">Select a conversation</h2>
+                    <div className="km-chat-head-sub">
                       Choose a teammate, group, or meeting chat from the left list
                     </div>
                   </div>
@@ -1198,17 +1289,13 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
               {/* Right Call Actions + Preserved Extra Chat Controls */}
               {activeId && (
-                <div className="flex items-center gap-1.5 flex-wrap relative">
+                <div className="km-chat-head-actions">
                   <button
                     type="button"
                     className="km-round-action-btn"
                     title="Start Audio Call"
                     aria-label="Start Audio Call"
-                    onClick={() =>
-                      peerMember
-                        ? onStartDirectCall(peerMember, 'audio', activeId)
-                        : onStartGroupCall(activeId, 'audio')
-                    }
+                    onClick={() => handleCallTrigger('audio')}
                   >
                     <Phone size={16} />
                   </button>
@@ -1218,11 +1305,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                     className="km-round-action-btn primary"
                     title="Start Video Call"
                     aria-label="Start Video Call"
-                    onClick={() =>
-                      peerMember
-                        ? onStartDirectCall(peerMember, 'video', activeId)
-                        : onStartGroupCall(activeId, 'video')
-                    }
+                    onClick={() => handleCallTrigger('video')}
                   >
                     <Video size={16} />
                   </button>
@@ -1232,20 +1315,16 @@ export const ChatView: React.FC<ChatViewProps> = ({
                     className="km-round-action-btn"
                     title="Start Screen Share Call"
                     aria-label="Start Screen Share Call"
-                    onClick={() =>
-                      peerMember
-                        ? onStartDirectCall(peerMember, 'screen', activeId)
-                        : onStartGroupCall(activeId, 'screen')
-                    }
+                    onClick={() => handleCallTrigger('screen')}
                   >
                     <MonitorUp size={16} />
                   </button>
 
-                  <div className="w-px h-5 mx-1 bg-[var(--km-outline-variant)]" />
+                  <div className="km-chat-head-divider" />
 
                   <button
                     type="button"
-                    className="km-icon-btn-sm"
+                    className={`km-icon-btn-sm ${activePanel === 'search' ? 'active' : ''}`}
                     title="Search messages in chat"
                     aria-label="Search messages in chat"
                     onClick={() =>
@@ -1257,28 +1336,20 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
                   <button
                     type="button"
-                    className="km-icon-btn-sm relative"
+                    className={`km-icon-btn-sm ${activePanel === 'pins' ? 'active' : ''}`}
                     title="Pinned messages"
                     aria-label="Pinned messages"
                     onClick={() => setActivePanel((p) => (p === 'pins' ? 'none' : 'pins'))}
                   >
                     <Pin size={14} />
                     {pins.length > 0 && (
-                      <span
-                        className="absolute -top-1 -right-1 text-[9px] font-mono font-bold px-1 rounded-full"
-                        style={{
-                          backgroundColor: 'var(--odin-yellow)',
-                          color: 'var(--odin-ink)',
-                        }}
-                      >
-                        {pins.length}
-                      </span>
+                      <span className="km-icon-btn-badge">{pins.length}</span>
                     )}
                   </button>
 
                   <button
                     type="button"
-                    className="km-icon-btn-sm relative"
+                    className={`km-icon-btn-sm ${activePanel === 'scheduled' ? 'active' : ''}`}
                     title="Scheduled messages"
                     aria-label="Scheduled messages"
                     onClick={() =>
@@ -1287,15 +1358,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                   >
                     <CalendarClock size={14} />
                     {scheduledList.length > 0 && (
-                      <span
-                        className="absolute -top-1 -right-1 text-[9px] font-mono font-bold px-1 rounded-full"
-                        style={{
-                          backgroundColor: 'var(--odin-yellow)',
-                          color: 'var(--odin-ink)',
-                        }}
-                      >
-                        {scheduledList.length}
-                      </span>
+                      <span className="km-icon-btn-badge">{scheduledList.length}</span>
                     )}
                   </button>
 
@@ -1311,7 +1374,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
                   <button
                     type="button"
-                    className="km-icon-btn-sm"
+                    className={`km-icon-btn-sm ${activePanel === 'group' ? 'active' : ''}`}
                     title="Chat settings, members & delete chat"
                     aria-label="Chat settings, members and delete chat"
                     onClick={() =>
@@ -1323,7 +1386,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
                   <button
                     type="button"
-                    className="km-icon-btn-sm"
+                    className={`km-icon-btn-sm ${showBgPicker ? 'active' : ''}`}
                     title="Change chat wallpaper"
                     aria-label="Change chat wallpaper"
                     onClick={() => setShowBgPicker((v) => !v)}
@@ -1332,15 +1395,16 @@ export const ChatView: React.FC<ChatViewProps> = ({
                   </button>
 
                   {showBgPicker && (
-                    <div className="km-popover absolute right-0 top-11 z-30 w-60 rounded-xl p-3 shadow-xl grid gap-2">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-[12px] font-semibold">Wallpaper</span>
+                    <div className="km-popover km-chat-wallpaper-pop">
+                      <div className="km-chat-wallpaper-head">
+                        <span>Wallpaper</span>
                         <select
                           value={bgScope}
                           onChange={(e) =>
                             setBgScope(e.target.value as 'conversation' | 'personal')
                           }
-                          className="km-input text-[11px] rounded-md px-1.5 py-0.5"
+                          className="km-input"
+                          style={{ fontSize: 11, borderRadius: 6, padding: '2px 6px' }}
                         >
                           <option value="conversation">Shared</option>
                           <option value="personal">Personal only</option>
@@ -1353,10 +1417,10 @@ export const ChatView: React.FC<ChatViewProps> = ({
                           onClick={() =>
                             void handleWallpaperSelect(preset.spec, preset.css)
                           }
-                          className="flex items-center gap-2 px-2 py-1 rounded-lg hover:bg-[var(--km-surface-container)] text-left text-[12.5px]"
+                          className="km-chat-wallpaper-preset"
                         >
                           <span
-                            className="w-4 h-4 rounded border border-[var(--km-outline-variant)]"
+                            className="km-chat-wallpaper-swatch"
                             style={{
                               background:
                                 preset.css === 'transparent' ? '#FFFFFF' : preset.css,
@@ -1365,18 +1429,25 @@ export const ChatView: React.FC<ChatViewProps> = ({
                           <span>{preset.label}</span>
                         </button>
                       ))}
-                      <div className="flex gap-1">
+                      <div style={{ display: 'flex', gap: 6 }}>
                         <input
                           type="url"
                           value={customImageUrl}
                           onChange={(e) => setCustomImageUrl(e.target.value)}
                           placeholder="https:// image URL"
-                          className="km-input flex-1 text-[11.5px] px-2 py-1 rounded-lg"
+                          className="km-input"
+                          style={{
+                            flex: 1,
+                            minWidth: 0,
+                            fontSize: 11.5,
+                            padding: '5px 8px',
+                            borderRadius: 8,
+                          }}
                         />
                         <button
                           type="button"
-                          className="km-pill-primary text-[11px]"
-                          style={{ padding: '4px 9px' }}
+                          className="km-pill-primary"
+                          style={{ fontSize: 11, padding: '4px 10px' }}
                           onClick={() => {
                             if (customImageUrl.trim()) {
                               void handleWallpaperSelect(
@@ -1397,15 +1468,16 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
             {/* Sub-panels for Search / Pins / Scheduled / Chat & Group Settings (incl. Delete Chat) */}
             {activePanel === 'search' && (
-              <div className="px-4 py-2.5 border-b border-[var(--km-outline-variant)] bg-[var(--km-surface-container-low)] grid gap-2">
-                <div className="flex items-center gap-2">
+              <div className="km-chat-subpanel">
+                <div className="km-chat-subpanel-row">
                   <input
                     type="text"
                     autoFocus
                     value={searchQuery}
                     onChange={(e) => void handleSearchInChat(e.target.value)}
                     placeholder="Search in this conversation..."
-                    className="km-input flex-1 rounded-lg px-3 py-1.5 text-[12.5px]"
+                    className="km-input"
+                    style={{ flex: 1, borderRadius: 10, padding: '6px 10px', fontSize: 12.5 }}
                   />
                   <button
                     type="button"
@@ -1416,16 +1488,15 @@ export const ChatView: React.FC<ChatViewProps> = ({
                   </button>
                 </div>
                 {searchResults.length > 0 && (
-                  <div className="grid gap-1 max-h-32 overflow-y-auto">
+                  <div className="km-chat-subpanel-list">
                     {searchResults.map((hit) => (
-                      <div
-                        key={hit.id}
-                        className="text-[12px] px-2.5 py-1.5 rounded-lg bg-[var(--km-surface-container-lowest)] border border-[var(--km-outline-variant)]"
-                      >
-                        <strong>
-                          {userNameMap.get(hit.sender_id)?.display_name || 'User'}:
-                        </strong>{' '}
-                        {hit.body}
+                      <div key={hit.id} className="km-chat-subpanel-item">
+                        <span>
+                          <strong>
+                            {userNameMap.get(hit.sender_id)?.display_name || 'User'}:
+                          </strong>{' '}
+                          {hit.body}
+                        </span>
                       </div>
                     ))}
                   </div>
@@ -1434,9 +1505,9 @@ export const ChatView: React.FC<ChatViewProps> = ({
             )}
 
             {activePanel === 'pins' && (
-              <div className="px-4 py-2.5 border-b border-[var(--km-outline-variant)] bg-[var(--km-surface-container-low)] grid gap-2">
-                <div className="flex items-center justify-between">
-                  <strong className="text-[12.5px]">
+              <div className="km-chat-subpanel">
+                <div className="km-chat-subpanel-row">
+                  <strong style={{ fontSize: 12.5 }}>
                     Pinned Messages ({pins.length})
                   </strong>
                   <button
@@ -1448,32 +1519,41 @@ export const ChatView: React.FC<ChatViewProps> = ({
                   </button>
                 </div>
                 {pins.length === 0 ? (
-                  <div className="text-[12px] km-muted">No pinned messages yet.</div>
+                  <div className="km-muted" style={{ fontSize: 12 }}>
+                    No pinned messages yet.
+                  </div>
                 ) : (
-                  pins.map((p) => (
-                    <div
-                      key={p.message_id}
-                      className="flex items-center justify-between gap-2 text-[12px] bg-[var(--km-surface-container-lowest)] border border-[var(--km-outline-variant)] px-2.5 py-1.5 rounded-lg"
-                    >
-                      <span className="truncate">{p.body}</span>
-                      <button
-                        type="button"
-                        className="km-pill-secondary text-[11px]"
-                        style={{ padding: '2px 8px' }}
-                        onClick={() => void handlePinToggle(p.message_id)}
-                      >
-                        Unpin
-                      </button>
-                    </div>
-                  ))
+                  <div className="km-chat-subpanel-list">
+                    {pins.map((p) => (
+                      <div key={p.message_id} className="km-chat-subpanel-item">
+                        <span
+                          style={{
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                            whiteSpace: 'nowrap',
+                          }}
+                        >
+                          {p.body}
+                        </span>
+                        <button
+                          type="button"
+                          className="km-pill-secondary"
+                          style={{ fontSize: 11, padding: '3px 9px' }}
+                          onClick={() => void handlePinToggle(p.message_id)}
+                        >
+                          Unpin
+                        </button>
+                      </div>
+                    ))}
+                  </div>
                 )}
               </div>
             )}
 
             {activePanel === 'scheduled' && (
-              <div className="px-4 py-2.5 border-b border-[var(--km-outline-variant)] bg-[var(--km-surface-container-low)] grid gap-2">
-                <div className="flex items-center justify-between">
-                  <strong className="text-[12.5px]">
+              <div className="km-chat-subpanel">
+                <div className="km-chat-subpanel-row">
+                  <strong style={{ fontSize: 12.5 }}>
                     Scheduled Messages ({scheduledList.length})
                   </strong>
                   <button
@@ -1485,56 +1565,66 @@ export const ChatView: React.FC<ChatViewProps> = ({
                   </button>
                 </div>
                 {scheduledList.length === 0 ? (
-                  <div className="text-[12px] km-muted">No scheduled messages.</div>
+                  <div className="km-muted" style={{ fontSize: 12 }}>
+                    No scheduled messages.
+                  </div>
                 ) : (
-                  scheduledList.map((s) => (
-                    <div
-                      key={s.id}
-                      className="flex items-center justify-between gap-2 text-[12px] bg-[var(--km-surface-container-lowest)] border border-[var(--km-outline-variant)] px-2.5 py-1.5 rounded-lg"
-                    >
-                      <div className="min-w-0">
-                        <div className="font-medium truncate">{s.body}</div>
-                        <div className="text-[11px] km-muted">
-                          {s.status} • {new Date(s.scheduled_for).toLocaleString()}
+                  <div className="km-chat-subpanel-list">
+                    {scheduledList.map((s) => (
+                      <div key={s.id} className="km-chat-subpanel-item">
+                        <div style={{ minWidth: 0 }}>
+                          <div
+                            style={{
+                              fontWeight: 500,
+                              overflow: 'hidden',
+                              textOverflow: 'ellipsis',
+                              whiteSpace: 'nowrap',
+                            }}
+                          >
+                            {s.body}
+                          </div>
+                          <div className="km-muted" style={{ fontSize: 11 }}>
+                            {s.status} • {new Date(s.scheduled_for).toLocaleString()}
+                          </div>
                         </div>
-                      </div>
-                      {s.status === 'pending' && (
-                        <button
-                          type="button"
-                          className="km-pill-secondary text-[11px]"
-                          style={{ padding: '2px 8px', color: '#BA1A1A' }}
-                          onClick={() =>
-                            void conversationsApi
-                              .cancelScheduledMessage(s.id)
-                              .then(() =>
-                                setScheduledList((prev) =>
-                                  prev.filter((item) => item.id !== s.id)
+                        {s.status === 'pending' && (
+                          <button
+                            type="button"
+                            className="km-pill-secondary"
+                            style={{ fontSize: 11, padding: '3px 9px', color: '#BA1A1A' }}
+                            onClick={() =>
+                              void conversationsApi
+                                .cancelScheduledMessage(s.id)
+                                .then(() =>
+                                  setScheduledList((prev) =>
+                                    prev.filter((item) => item.id !== s.id)
+                                  )
                                 )
-                              )
-                          }
-                        >
-                          Cancel
-                        </button>
-                      )}
-                    </div>
-                  ))
+                            }
+                          >
+                            Cancel
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
                 )}
               </div>
             )}
 
             {activePanel === 'group' && activeId && (
-              <div className="px-4 py-3 border-b border-[var(--km-outline-variant)] bg-[var(--km-surface-container-low)] grid gap-2.5">
-                <div className="flex items-center justify-between gap-2">
-                  <strong className="text-[12.5px]">
+              <div className="km-chat-subpanel">
+                <div className="km-chat-subpanel-row">
+                  <strong style={{ fontSize: 12.5 }}>
                     {isGroup || isMeetingChat
                       ? `Chat Settings & Members (${members.length})`
-                      : `Conversation Options`}
+                      : 'Conversation Options'}
                   </strong>
-                  <div className="flex items-center gap-2">
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                     <button
                       type="button"
-                      className="km-pill-secondary text-[11.5px]"
-                      style={{ color: '#BA1A1A', padding: '3px 10px' }}
+                      className="km-pill-secondary"
+                      style={{ color: '#BA1A1A', fontSize: 11.5, padding: '4px 10px' }}
                       onClick={() => void handleDeleteConversation()}
                     >
                       <Trash2 size={12} />
@@ -1552,17 +1642,19 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
                 {(isGroup || isMeetingChat) && (
                   <>
-                    <div className="flex gap-1.5">
+                    <div style={{ display: 'flex', gap: 6 }}>
                       <input
                         type="text"
                         value={renameTitle}
                         onChange={(e) => setRenameTitle(e.target.value)}
                         placeholder="Group title"
-                        className="km-input flex-1 rounded-lg px-2.5 py-1 text-[12px]"
+                        className="km-input"
+                        style={{ flex: 1, borderRadius: 9, padding: '5px 10px', fontSize: 12 }}
                       />
                       <button
                         type="button"
-                        className="km-pill-secondary text-[11.5px]"
+                        className="km-pill-secondary"
+                        style={{ fontSize: 11.5 }}
                         onClick={() =>
                           void conversationsApi
                             .update(activeId, renameTitle.trim())
@@ -1573,11 +1665,12 @@ export const ChatView: React.FC<ChatViewProps> = ({
                       </button>
                     </div>
 
-                    <div className="flex gap-1.5">
+                    <div style={{ display: 'flex', gap: 6 }}>
                       <select
                         value={addMemberId}
                         onChange={(e) => setAddMemberId(e.target.value)}
-                        className="km-input flex-1 rounded-lg px-2.5 py-1 text-[12px]"
+                        className="km-input"
+                        style={{ flex: 1, borderRadius: 9, padding: '5px 10px', fontSize: 12 }}
                       >
                         <option value="">Select user to add…</option>
                         {users
@@ -1590,7 +1683,8 @@ export const ChatView: React.FC<ChatViewProps> = ({
                       </select>
                       <button
                         type="button"
-                        className="km-pill-primary text-[11.5px]"
+                        className="km-pill-primary"
+                        style={{ fontSize: 11.5 }}
                         onClick={() => {
                           if (!addMemberId) return;
                           void conversationsApi
@@ -1606,12 +1700,9 @@ export const ChatView: React.FC<ChatViewProps> = ({
                       </button>
                     </div>
 
-                    <div className="flex flex-wrap gap-1.5">
+                    <div className="km-member-chips">
                       {members.map((m) => (
-                        <span
-                          key={m.id}
-                          className="inline-flex items-center gap-1 text-[11.5px] bg-[var(--km-surface-container-lowest)] px-2.5 py-0.5 rounded-full border border-[var(--km-outline-variant)]"
-                        >
+                        <span key={m.id} className="km-member-chip" title={m.email}>
                           {m.display_name} ({m.role})
                           {m.user_id !== currentUser.id && (
                             <button
@@ -1625,7 +1716,13 @@ export const ChatView: React.FC<ChatViewProps> = ({
                                     )
                                   )
                               }
-                              style={{ color: '#BA1A1A' }}
+                              style={{
+                                border: 'none',
+                                background: 'transparent',
+                                cursor: 'pointer',
+                                padding: 0,
+                                color: '#BA1A1A',
+                              }}
                               aria-label={`Remove ${m.display_name}`}
                             >
                               ×
@@ -1641,7 +1738,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
             {/* Messages Timeline */}
             <div
-              className="flex-1 px-6 py-4 overflow-y-auto flex flex-col gap-3"
+              className="km-chat-timeline"
               style={{
                 background: wallpaper && wallpaper !== 'transparent' ? wallpaper : undefined,
               }}
@@ -1649,20 +1746,29 @@ export const ChatView: React.FC<ChatViewProps> = ({
               {error && (
                 <div className="error-banner" role="alert">
                   <span>{error}</span>
-                  <button type="button" onClick={() => setError(null)}>
+                  <button
+                    type="button"
+                    onClick={() => setError(null)}
+                    style={{
+                      border: 'none',
+                      background: 'transparent',
+                      cursor: 'pointer',
+                      color: 'inherit',
+                    }}
+                  >
                     <X size={14} />
                   </button>
                 </div>
               )}
 
               {loadingMsgs ? (
-                <div className="m-auto text-[13px] km-muted">Loading conversation…</div>
+                <div className="km-chat-empty-state">Loading conversation…</div>
               ) : !activeConvSummary ? (
-                <div className="m-auto text-center px-6 py-5 rounded-2xl border border-dashed border-[var(--km-outline-variant)] text-[13px] km-muted">
+                <div className="km-chat-empty-state">
                   Select a chat on the left or click <strong>+</strong> to message a teammate.
                 </div>
               ) : messages.length === 0 ? (
-                <div className="m-auto px-5 py-3 rounded-2xl bg-[var(--km-surface-container)] text-[13px] km-muted">
+                <div className="km-chat-empty-state">
                   No messages yet — say hello to start the thread!
                 </div>
               ) : (
@@ -1706,20 +1812,16 @@ export const ChatView: React.FC<ChatViewProps> = ({
                   return (
                     <React.Fragment key={m.id}>
                       {showDayDivider && (
-                        <div className="flex justify-center my-1">
-                          <span className="text-[11px] font-medium px-3 py-0.5 rounded-full bg-[var(--km-surface-container)] border border-[var(--km-outline-variant)] km-muted">
+                        <div className="km-day-divider">
+                          <span className="km-day-divider-pill">
                             {formatDayDivider(m.created_at)}
                           </span>
                         </div>
                       )}
 
-                      <div
-                        className={`flex flex-col gap-1 group ${
-                          isMine ? 'items-end' : 'items-start'
-                        }`}
-                      >
-                        <div className="flex items-center gap-1.5 text-[11.5px] km-muted">
-                          <span className="font-semibold">{senderName}</span>
+                      <div className={`km-msg-group ${isMine ? 'mine' : ''}`}>
+                        <div className="km-msg-meta">
+                          <span style={{ fontWeight: 600 }}>{senderName}</span>
                           <span>
                             {new Date(m.created_at).toLocaleTimeString([], {
                               hour: '2-digit',
@@ -1731,41 +1833,38 @@ export const ChatView: React.FC<ChatViewProps> = ({
                           </span>
                         </div>
 
-                        <div
-                          className={`flex items-end gap-2 max-w-[78%] ${
-                            isMine ? 'flex-row-reverse' : 'flex-row'
-                          }`}
-                        >
+                        <div className={`km-msg-bubble-row ${isMine ? 'mine' : ''}`}>
                           <div
                             className={isMine ? 'km-msg-bubble-out' : 'km-msg-bubble-in'}
                           >
                             {replyTarget && (
-                              <div className="text-[11px] px-2 py-1 mb-1.5 rounded bg-black/10 border-l-2 border-[var(--odin-yellow)]">
+                              <div className="km-msg-reply-quote">
                                 Replying to:{' '}
                                 <em>{replyTarget.body.slice(0, 60) || 'Attachment'}</em>
                               </div>
                             )}
 
                             {editingMsgId === m.id ? (
-                              <div className="flex items-center gap-1.5">
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                                 <input
                                   type="text"
                                   value={editDraft}
                                   onChange={(e) => setEditDraft(e.target.value)}
-                                  className="km-input rounded-lg px-2 py-1 text-[13px]"
+                                  className="km-input"
+                                  style={{ borderRadius: 8, padding: '4px 8px', fontSize: 13 }}
                                 />
                                 <button
                                   type="button"
-                                  className="km-pill-primary text-[11px]"
-                                  style={{ padding: '4px 10px' }}
+                                  className="km-pill-primary"
+                                  style={{ fontSize: 11, padding: '4px 10px' }}
                                   onClick={() => void handleSaveEdit(m.id)}
                                 >
                                   Save
                                 </button>
                                 <button
                                   type="button"
-                                  className="km-pill-secondary text-[11px]"
-                                  style={{ padding: '4px 8px' }}
+                                  className="km-pill-secondary"
+                                  style={{ fontSize: 11, padding: '4px 8px' }}
                                   onClick={() => setEditingMsgId(null)}
                                 >
                                   Cancel
@@ -1777,7 +1876,12 @@ export const ChatView: React.FC<ChatViewProps> = ({
                                   <img
                                     src={gifUrl}
                                     alt="GIF"
-                                    className="max-w-[220px] rounded-xl block mb-1.5"
+                                    style={{
+                                      maxWidth: 220,
+                                      borderRadius: 12,
+                                      display: 'block',
+                                      marginBottom: 6,
+                                    }}
                                   />
                                 )}
                                 {m.body && !(gifUrl && m.body === 'GIF') && (
@@ -1788,11 +1892,11 @@ export const ChatView: React.FC<ChatViewProps> = ({
                                   typeof m.metadata === 'object' &&
                                   m.metadata.event === 'call_started' &&
                                   typeof m.metadata.meeting_id === 'string' && (
-                                    <div className="mt-2">
+                                    <div style={{ marginTop: 8 }}>
                                       <button
                                         type="button"
-                                        className="km-pill-primary text-[12px]"
-                                        style={{ padding: '5px 12px' }}
+                                        className="km-pill-primary"
+                                        style={{ fontSize: 12, padding: '5px 12px' }}
                                         onClick={() =>
                                           onJoinCallMeeting(
                                             m.metadata.meeting_id as string,
@@ -1819,7 +1923,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                                   )}
 
                                 {m.attachments && m.attachments.length > 0 && (
-                                  <div className="grid gap-1.5 mt-1">
+                                  <div style={{ display: 'grid', gap: 6, marginTop: 4 }}>
                                     {m.attachments.map((att) => (
                                       <button
                                         key={att.id}
@@ -1832,24 +1936,22 @@ export const ChatView: React.FC<ChatViewProps> = ({
                                           )
                                         }
                                       >
-                                        <span className="flex items-center gap-2 min-w-0">
+                                        <span className="km-attachment-card-left">
                                           <FileText
                                             size={15}
-                                            style={{ color: 'var(--odin-yellow)' }}
+                                            style={{ color: 'var(--odin-yellow)', flexShrink: 0 }}
                                           />
                                           <span
-                                            className="text-[12.5px] font-medium truncate"
-                                            style={{ color: 'var(--km-on-surface)' }}
+                                            style={{
+                                              overflow: 'hidden',
+                                              textOverflow: 'ellipsis',
+                                              whiteSpace: 'nowrap',
+                                            }}
                                           >
                                             {att.file_name}
                                           </span>
                                         </span>
-                                        <span
-                                          className="text-[12px] font-semibold shrink-0"
-                                          style={{ color: 'var(--km-on-surface-variant)' }}
-                                        >
-                                          Open
-                                        </span>
+                                        <span className="km-attachment-open">Open</span>
                                       </button>
                                     ))}
                                   </div>
@@ -1860,15 +1962,18 @@ export const ChatView: React.FC<ChatViewProps> = ({
                                     href={preview.url}
                                     target="_blank"
                                     rel="noopener noreferrer"
-                                    className="block mt-2 px-3 py-2 rounded-xl border border-[var(--km-outline-variant)] bg-[var(--km-surface-container-lowest)] no-underline text-inherit"
+                                    className="km-link-preview-card"
                                   >
                                     {preview.title && (
-                                      <div className="text-[12.5px] font-semibold">
+                                      <div style={{ fontSize: 12.5, fontWeight: 600 }}>
                                         {preview.title}
                                       </div>
                                     )}
                                     {preview.description && (
-                                      <div className="text-[11.5px] km-muted mt-0.5">
+                                      <div
+                                        className="km-muted"
+                                        style={{ fontSize: 11.5, marginTop: 2 }}
+                                      >
                                         {preview.description.slice(0, 120)}
                                       </div>
                                     )}
@@ -1879,7 +1984,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                           </div>
 
                           {/* Message Hover Actions */}
-                          <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
+                          <div className="km-msg-hover-actions">
                             <button
                               type="button"
                               title="Add Reaction"
@@ -1938,12 +2043,12 @@ export const ChatView: React.FC<ChatViewProps> = ({
                         </div>
 
                         {reactPickerMsgId === m.id && (
-                          <div className="km-popover flex gap-1.5 px-2.5 py-1 rounded-full shadow-md">
+                          <div className="km-popover km-react-picker-pop">
                             {QUICK_EMOJIS.map((em) => (
                               <button
                                 key={em}
                                 type="button"
-                                className="text-[15px] hover:scale-125 transition-transform"
+                                className="km-emoji-choice-btn"
                                 onClick={() => {
                                   const existing = reactionGroups.get(em);
                                   void handleToggleReaction(
@@ -1961,7 +2066,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                         )}
 
                         {reactionGroups.size > 0 && (
-                          <div className="flex flex-wrap gap-1">
+                          <div className="km-react-pills">
                             {Array.from(reactionGroups.values()).map((rg) => (
                               <button
                                 key={rg.emoji}
@@ -1969,15 +2074,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                                 onClick={() =>
                                   void handleToggleReaction(m.id, rg.emoji, rg.mine)
                                 }
-                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11.5px] border"
-                                style={{
-                                  borderColor: rg.mine
-                                    ? 'var(--odin-yellow)'
-                                    : 'var(--km-outline-variant)',
-                                  backgroundColor: rg.mine
-                                    ? 'rgba(209, 176, 90, 0.2)'
-                                    : 'var(--km-surface-container-lowest)',
-                                }}
+                                className={`km-react-pill ${rg.mine ? 'mine' : ''}`}
                               >
                                 <span>{rg.emoji}</span>
                                 <span>{rg.count}</span>
@@ -1995,23 +2092,25 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
             {/* Active Reply / Attachment / GIF / Schedule Banner */}
             {(replyTo || pendingAttachments.length > 0 || selectedGif || showSchedule) && (
-              <div className="px-4 py-2 border-t border-[var(--km-outline-variant)] bg-[var(--km-surface-container-low)] flex flex-wrap items-center gap-2 text-[12px]">
+              <div className="km-composer-banner">
                 {replyTo && (
-                  <span className="inline-flex items-center gap-1 bg-[var(--km-surface-container-lowest)] px-2.5 py-0.5 rounded-full border border-[var(--km-outline-variant)]">
+                  <span className="km-composer-banner-chip">
                     <Reply size={12} /> {replyTo.body.slice(0, 40)}
-                    <button type="button" onClick={() => setReplyTo(null)}>
+                    <button
+                      type="button"
+                      className="km-clear-search-btn"
+                      onClick={() => setReplyTo(null)}
+                    >
                       <X size={11} />
                     </button>
                   </span>
                 )}
                 {pendingAttachments.map((att) => (
-                  <span
-                    key={att.id}
-                    className="inline-flex items-center gap-1 bg-[var(--km-surface-container-lowest)] px-2.5 py-0.5 rounded-full border border-[var(--km-outline-variant)]"
-                  >
+                  <span key={att.id} className="km-composer-banner-chip">
                     <Check size={12} /> {att.name}
                     <button
                       type="button"
+                      className="km-clear-search-btn"
                       onClick={() =>
                         setPendingAttachments((p) => p.filter((x) => x.id !== att.id))
                       }
@@ -2021,23 +2120,32 @@ export const ChatView: React.FC<ChatViewProps> = ({
                   </span>
                 ))}
                 {selectedGif && (
-                  <span className="inline-flex items-center gap-1 bg-[var(--km-surface-container-lowest)] px-2.5 py-0.5 rounded-full border border-[var(--km-outline-variant)]">
+                  <span className="km-composer-banner-chip">
                     <ImageIcon size={12} /> GIF selected
-                    <button type="button" onClick={() => setSelectedGif(null)}>
+                    <button
+                      type="button"
+                      className="km-clear-search-btn"
+                      onClick={() => setSelectedGif(null)}
+                    >
                       <X size={11} />
                     </button>
                   </span>
                 )}
                 {showSchedule && (
-                  <div className="flex items-center gap-1.5">
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                     <Clock size={13} />
                     <input
                       type="datetime-local"
                       value={scheduleAt}
                       onChange={(e) => setScheduleAt(e.target.value)}
-                      className="km-input text-[12px] px-2 py-0.5 rounded-md"
+                      className="km-input"
+                      style={{ fontSize: 12, padding: '3px 8px', borderRadius: 8 }}
                     />
-                    <button type="button" onClick={() => setShowSchedule(false)}>
+                    <button
+                      type="button"
+                      className="km-clear-search-btn"
+                      onClick={() => setShowSchedule(false)}
+                    >
                       <X size={12} />
                     </button>
                   </div>
@@ -2047,12 +2155,13 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
             {/* Emoji / GIF Popovers */}
             {showEmojiPicker && (
-              <div className="px-4 py-2 border-t border-[var(--km-outline-variant)] bg-[var(--km-surface-container-lowest)] flex flex-wrap gap-2">
+              <div className="km-composer-tray">
                 {QUICK_EMOJIS.map((em) => (
                   <button
                     key={em}
                     type="button"
-                    className="text-[19px] hover:scale-125 transition-transform"
+                    className="km-emoji-choice-btn"
+                    style={{ fontSize: 19 }}
                     onClick={() => {
                       setDraft((d) => `${d}${em}`);
                       setShowEmojiPicker(false);
@@ -2065,7 +2174,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
             )}
 
             {showGifPicker && (
-              <div className="px-4 py-2.5 border-t border-[var(--km-outline-variant)] bg-[var(--km-surface-container-lowest)] flex flex-wrap gap-2.5">
+              <div className="km-composer-tray">
                 {STUDIO_GIFS.map((g) => (
                   <button
                     key={g.label}
@@ -2074,24 +2183,23 @@ export const ChatView: React.FC<ChatViewProps> = ({
                       setSelectedGif(g.url);
                       setShowGifPicker(false);
                     }}
-                    className="rounded-xl overflow-hidden border border-[var(--km-outline-variant)] w-22"
+                    className="km-composer-gif-card"
                   >
-                    <img src={g.url} alt={g.label} className="w-full h-14 object-cover block" />
-                    <div className="text-[10.5px] py-0.5 text-center">{g.label}</div>
+                    <img src={g.url} alt={g.label} />
+                    <div style={{ fontSize: 10.5, padding: '3px 4px', textAlign: 'center' }}>
+                      {g.label}
+                    </div>
                   </button>
                 ))}
               </div>
             )}
 
             {/* Bottom Composer Bar */}
-            <form
-              onSubmit={(e) => void handleSend(e)}
-              className="flex items-center gap-2 px-4 py-3 border-t border-[var(--km-outline-variant)] bg-[var(--km-surface-container-lowest)]"
-            >
+            <form onSubmit={(e) => void handleSend(e)} className="km-composer-bar">
               <input
                 ref={fileInputRef}
                 type="file"
-                className="hidden"
+                className="km-hidden"
                 onChange={(e) => void handleFileSelect(e)}
               />
 
@@ -2122,8 +2230,8 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
               <button
                 type="button"
-                className="km-round-action-btn font-mono text-[10px] font-bold"
-                style={{ width: 34, height: 34 }}
+                className="km-round-action-btn km-font-mono"
+                style={{ width: 34, height: 34, fontSize: 10, fontWeight: 700 }}
                 title="Add GIF"
                 disabled={!activeId}
                 onClick={() => {
@@ -2155,14 +2263,14 @@ export const ChatView: React.FC<ChatViewProps> = ({
                     ? `Write a message to ${headerTitle}...`
                     : 'Select a chat to start messaging...'
                 }
-                className="km-input flex-1 rounded-full px-4 py-2 text-[13.5px]"
+                className="km-input km-composer-input"
               />
 
               <button
                 type="submit"
                 disabled={!activeId || sending || uploading}
                 className="km-pill-primary"
-                style={{ padding: '8px 18px', fontWeight: 600 }}
+                style={{ padding: '8px 18px', fontSize: 13, fontWeight: 600 }}
               >
                 <span>{showSchedule && scheduleAt ? 'Schedule' : 'Send'}</span>
                 <Send size={14} />

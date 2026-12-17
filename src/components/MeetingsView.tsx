@@ -1,8 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   CalendarPlus,
-  Copy,
   Check,
+  Copy,
   Download,
   ExternalLink,
   MessageSquare,
@@ -14,7 +14,12 @@ import {
 import { Avatar } from './Avatar';
 import { FlyoutRadialRail, RadialNavId, StudioHeader } from './StudioChrome';
 import { meetingsApi } from '../lib/api';
-import { ConversationSummary, Meeting, PresenceStatus, UserProfile } from '../types/api';
+import {
+  ConversationSummary,
+  Meeting,
+  PresenceStatus,
+  UserProfile,
+} from '../types/api';
 
 type MeetingFilter = 'all' | 'hosted' | 'prep';
 
@@ -273,24 +278,13 @@ export const MeetingsView: React.FC<MeetingsViewProps> = ({
     return (
       <article
         key={m.id}
-        className={`km-board-card ${variant === 'soon' ? 'starting-soon' : ''}`}
+        className={`km-board-card ${variant === 'soon' ? 'soon' : ''}`}
       >
-        <div className="flex items-center justify-between gap-2 text-[11.5px]">
-          <span className="km-muted truncate">
+        <div className="km-board-card-top">
+          <span className="km-board-card-time">
             {formatDayAndTime(m)} • {getDurationLabel(m)}
           </span>
-          <span
-            className="font-label text-[11px] font-semibold px-2 py-0.5 rounded-full shrink-0"
-            style={
-              variant === 'soon'
-                ? { backgroundColor: 'var(--odin-yellow)', color: 'var(--odin-ink)' }
-                : {
-                    backgroundColor: 'var(--km-surface-container)',
-                    color: 'var(--km-on-surface-variant)',
-                    border: '1px solid var(--km-outline-variant)',
-                  }
-            }
-          >
+          <span className={`km-board-card-badge ${variant === 'soon' ? 'soon' : ''}`}>
             {formatBadgeTime(m)}
           </span>
         </div>
@@ -299,39 +293,46 @@ export const MeetingsView: React.FC<MeetingsViewProps> = ({
           <button
             type="button"
             onClick={() => openBriefDrawer(m)}
-            className="text-left font-headline font-semibold text-[14.5px] leading-snug hover:underline focus:outline-none"
-            style={{ color: 'var(--km-on-surface)' }}
+            className="km-board-card-title"
           >
             {m.title}
           </button>
-          <div className="text-[12px] km-muted mt-0.5 truncate">
+          <div className="km-board-card-sub">
             Host: {hostName} • {m.join_code}
           </div>
         </div>
 
-        <div className="flex items-center justify-between gap-2 pt-1">
-          <div className="flex items-center">
-            <div className="flex -space-x-2">
+        <div className="km-board-card-foot">
+          <div className="km-avatar-stack">
+            <div className="km-avatar-stack-list">
               {samplePeers.slice(0, 3).map((peer) => (
                 <div
                   key={peer.id}
-                  className="rounded-full ring-2 ring-white dark:ring-[#1E2022]"
+                  className="km-avatar-stack-item km-avatar-hover-wrap bottom-tip"
+                  title={peer.email}
                 >
-                  <Avatar name={peer.display_name} avatarUrl={peer.avatar_url} size={24} />
+                  <Avatar
+                    name={peer.display_name}
+                    avatarUrl={peer.avatar_url}
+                    size={24}
+                  />
+                  {peer.email && (
+                    <span className="km-avatar-email-tip" role="tooltip">
+                      {peer.email}
+                    </span>
+                  )}
                 </div>
               ))}
             </div>
-            <span className="ml-2 text-[11.5px] font-medium km-muted">
-              +{extraCount}
-            </span>
+            <span className="km-avatar-stack-extra">+{extraCount}</span>
           </div>
 
           {variant === 'soon' ? (
             <button
               type="button"
               onClick={() => onJoinMeeting(m.id, 'video')}
-              className="km-pill-primary text-[12px]"
-              style={{ padding: '5px 12px' }}
+              className="km-pill-primary"
+              style={{ fontSize: 12, padding: '6px 13px' }}
             >
               Join Now
             </button>
@@ -339,8 +340,8 @@ export const MeetingsView: React.FC<MeetingsViewProps> = ({
             <button
               type="button"
               onClick={() => openBriefDrawer(m)}
-              className="km-pill-secondary text-[12px]"
-              style={{ padding: '4px 12px' }}
+              className="km-pill-secondary"
+              style={{ fontSize: 12, padding: '5px 12px' }}
             >
               {variant === 'week'
                 ? 'Open Brief'
@@ -374,7 +375,8 @@ export const MeetingsView: React.FC<MeetingsViewProps> = ({
       <div className="km-global-search-wrap">
         <div className="km-global-search-pill">
           <span
-            className="material-symbols-outlined text-[18px] km-muted shrink-0"
+            className="material-symbols-outlined km-muted"
+            style={{ fontSize: 18, flexShrink: 0 }}
             aria-hidden="true"
           >
             search
@@ -392,7 +394,7 @@ export const MeetingsView: React.FC<MeetingsViewProps> = ({
               type="button"
               onClick={() => setSearchQuery('')}
               aria-label="Clear meeting filter"
-              className="km-muted hover:opacity-80"
+              className="km-clear-search-btn"
             >
               <X size={14} />
             </button>
@@ -419,34 +421,21 @@ export const MeetingsView: React.FC<MeetingsViewProps> = ({
         <div className="km-meetings-body">
           {/* Header Row */}
           <div className="km-meetings-board-head">
-            <div className="flex items-center gap-2.5 flex-wrap">
-              <h1
-                className="font-headline font-semibold text-[18px] m-0"
-                style={{ color: 'var(--km-on-surface)' }}
-              >
-                Upcoming Meetings
-              </h1>
-              <span
-                className="font-mono text-[12px] font-semibold px-2.5 py-0.5 rounded-full"
-                style={{
-                  backgroundColor: 'var(--odin-yellow)',
-                  color: 'var(--odin-ink)',
-                }}
-              >
-                {activeMeetings.length}
-              </span>
+            <div className="km-meetings-head-left">
+              <h1>Upcoming Meetings</h1>
+              <span className="km-badge-yellow">{activeMeetings.length}</span>
               <button
                 type="button"
                 onClick={onScheduleMeeting}
-                className="km-pill-secondary text-[12px]"
-                style={{ padding: '4px 10px' }}
+                className="km-pill-secondary"
+                style={{ fontSize: 12, padding: '5px 11px' }}
               >
                 <Plus size={13} />
                 <span>Schedule</span>
               </button>
             </div>
 
-            <div className="flex items-center gap-2 flex-wrap">
+            <div className="km-meetings-filters">
               <button
                 type="button"
                 onClick={() => setFilter('all')}
@@ -476,32 +465,15 @@ export const MeetingsView: React.FC<MeetingsViewProps> = ({
             {/* Column 1: Starting Soon */}
             <section className="km-meetings-col" aria-label="Starting Soon">
               <div className="km-meetings-col-head">
-                <div className="flex items-center gap-2">
-                  <span
-                    className="w-2.5 h-2.5 rounded-full"
-                    style={{ backgroundColor: 'var(--odin-yellow)' }}
-                    aria-hidden="true"
-                  />
-                  <h2
-                    className="font-headline font-semibold text-[13.5px] m-0"
-                    style={{ color: 'var(--km-on-surface)' }}
-                  >
-                    Starting Soon
-                  </h2>
+                <div className="km-meetings-col-title-row">
+                  <span className="km-meetings-dot" aria-hidden="true" />
+                  <h2>Starting Soon</h2>
                 </div>
-                <span
-                  className="font-mono text-[11px] font-semibold px-2 py-0.5 rounded-full"
-                  style={{
-                    backgroundColor: 'var(--odin-yellow)',
-                    color: 'var(--odin-ink)',
-                  }}
-                >
-                  {startingSoon.length}
-                </span>
+                <span className="km-badge-yellow">{startingSoon.length}</span>
               </div>
 
               {startingSoon.length === 0 ? (
-                <div className="rounded-xl p-4 text-[12.5px] km-muted border border-dashed border-[var(--km-outline-variant)]">
+                <div className="km-meetings-empty">
                   No meetings starting within 2 hours.
                 </div>
               ) : (
@@ -512,34 +484,21 @@ export const MeetingsView: React.FC<MeetingsViewProps> = ({
             {/* Column 2: Later Today */}
             <section className="km-meetings-col" aria-label="Later Today">
               <div className="km-meetings-col-head">
-                <div className="flex items-center gap-2">
+                <div className="km-meetings-col-title-row">
                   <span
-                    className="material-symbols-outlined text-[16px] km-muted"
+                    className="material-symbols-outlined km-muted"
+                    style={{ fontSize: 16 }}
                     aria-hidden="true"
                   >
                     today
                   </span>
-                  <h2
-                    className="font-headline font-semibold text-[13.5px] m-0"
-                    style={{ color: 'var(--km-on-surface)' }}
-                  >
-                    Later Today
-                  </h2>
+                  <h2>Later Today</h2>
                 </div>
-                <span
-                  className="font-mono text-[11px] font-semibold px-2 py-0.5 rounded-full"
-                  style={{
-                    backgroundColor: 'var(--km-surface-container)',
-                    color: 'var(--km-on-surface-variant)',
-                    border: '1px solid var(--km-outline-variant)',
-                  }}
-                >
-                  {laterToday.length}
-                </span>
+                <span className="km-meetings-col-count">{laterToday.length}</span>
               </div>
 
               {laterToday.length === 0 ? (
-                <div className="rounded-xl p-4 text-[12.5px] km-muted border border-dashed border-[var(--km-outline-variant)]">
+                <div className="km-meetings-empty">
                   Clear schedule for the rest of today.
                 </div>
               ) : (
@@ -550,34 +509,21 @@ export const MeetingsView: React.FC<MeetingsViewProps> = ({
             {/* Column 3: This Week */}
             <section className="km-meetings-col" aria-label="This Week">
               <div className="km-meetings-col-head">
-                <div className="flex items-center gap-2">
+                <div className="km-meetings-col-title-row">
                   <span
-                    className="material-symbols-outlined text-[16px] km-muted"
+                    className="material-symbols-outlined km-muted"
+                    style={{ fontSize: 16 }}
                     aria-hidden="true"
                   >
                     date_range
                   </span>
-                  <h2
-                    className="font-headline font-semibold text-[13.5px] m-0"
-                    style={{ color: 'var(--km-on-surface)' }}
-                  >
-                    This Week
-                  </h2>
+                  <h2>This Week</h2>
                 </div>
-                <span
-                  className="font-mono text-[11px] font-semibold px-2 py-0.5 rounded-full"
-                  style={{
-                    backgroundColor: 'var(--km-surface-container)',
-                    color: 'var(--km-on-surface-variant)',
-                    border: '1px solid var(--km-outline-variant)',
-                  }}
-                >
-                  {thisWeek.length}
-                </span>
+                <span className="km-meetings-col-count">{thisWeek.length}</span>
               </div>
 
               {thisWeek.length === 0 ? (
-                <div className="rounded-xl p-4 text-[12.5px] km-muted border border-dashed border-[var(--km-outline-variant)]">
+                <div className="km-meetings-empty">
                   No upcoming meetings scheduled later this week.
                 </div>
               ) : (
@@ -591,7 +537,7 @@ export const MeetingsView: React.FC<MeetingsViewProps> = ({
       {/* Meeting Brief / Prep Agenda Drawer Modal */}
       {briefMeeting && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/45 backdrop-blur-xs"
+          className="km-modal-backdrop"
           role="dialog"
           aria-modal="true"
           aria-label="Meeting brief and agenda"
@@ -599,29 +545,32 @@ export const MeetingsView: React.FC<MeetingsViewProps> = ({
             if (e.target === e.currentTarget) setBriefMeeting(null);
           }}
         >
-          <div className="km-popover w-full max-w-lg rounded-2xl p-5 shadow-2xl flex flex-col gap-4">
-            <div className="flex items-start justify-between gap-3">
+          <div className="km-modal-card km-popover">
+            <div className="km-modal-head">
               <div>
-                <div className="flex items-center gap-2 flex-wrap">
-                  <span
-                    className="font-mono text-[11px] font-semibold px-2 py-0.5 rounded-full"
-                    style={{
-                      backgroundColor: 'var(--odin-yellow)',
-                      color: 'var(--odin-ink)',
-                    }}
-                  >
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  <span className="km-badge-yellow">
                     {briefMeeting.status.toUpperCase()}
                   </span>
-                  <span className="text-[12px] km-muted">
+                  <span className="km-muted" style={{ fontSize: 12 }}>
                     {formatDayAndTime(briefMeeting)} • {getDurationLabel(briefMeeting)}
                   </span>
                 </div>
-                <h3 className="font-headline text-[18px] font-semibold mt-1.5 mb-0.5">
+                <h3
+                  style={{
+                    margin: '8px 0 4px',
+                    fontFamily: 'Outfit, sans-serif',
+                    fontSize: 18,
+                    fontWeight: 600,
+                  }}
+                >
                   {briefMeeting.title}
                 </h3>
-                <div className="text-[12.5px] km-muted">
+                <div className="km-muted" style={{ fontSize: 12.5 }}>
                   Host: {userMap.get(briefMeeting.host_id)?.display_name || 'OdinMeet Host'} • Code:{' '}
-                  <span className="font-mono font-semibold">{briefMeeting.join_code}</span>
+                  <span className="km-font-mono" style={{ fontWeight: 600 }}>
+                    {briefMeeting.join_code}
+                  </span>
                 </div>
               </div>
               <button
@@ -634,30 +583,38 @@ export const MeetingsView: React.FC<MeetingsViewProps> = ({
               </button>
             </div>
 
-            <div className="flex flex-col gap-1.5">
-              <label className="font-label text-[12px] font-semibold">
-                Agenda & Prep Notes
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <label style={{ fontSize: 12, fontWeight: 600 }}>
+                Agenda &amp; Prep Notes
               </label>
               <textarea
                 value={draftPrepNote}
                 onChange={(e) => setDraftPrepNote(e.target.value)}
                 rows={4}
                 placeholder="Add talking points, links, or prep agenda for this session..."
-                className="km-input w-full rounded-xl p-3 text-[13px] resize-y"
+                className="km-input"
+                style={{
+                  width: '100%',
+                  borderRadius: 12,
+                  padding: 11,
+                  fontSize: 13,
+                  resize: 'vertical',
+                }}
               />
-              <div className="flex justify-end">
+              <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
                 <button
                   type="button"
                   disabled={savingPrep}
                   onClick={() => void handleSavePrepNotes()}
-                  className="km-pill-secondary text-[12px]"
+                  className="km-pill-secondary"
+                  style={{ fontSize: 12 }}
                 >
                   {savingPrep ? 'Saving…' : 'Save Agenda Notes'}
                 </button>
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-[var(--km-outline-variant)]">
+            <div className="km-modal-actions">
               <button
                 type="button"
                 onClick={() => {

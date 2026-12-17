@@ -1,22 +1,163 @@
-/* Shared Studio Chrome, Fly-Out Radial Nav, Redesigned Chat & Meetings Board */
+/* Shared Studio Chrome, Fly-Out Radial Nav, Redesigned Chat & Meetings Board (Pure CSS, Light + Dark) */
 
+.km-hidden {
+  display: none !important;
+}
+
+.km-muted {
+  color: var(--km-on-surface-variant);
+}
+
+.km-badge-yellow {
+  font-family: 'Fira Code', monospace;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 9999px;
+  background-color: var(--odin-yellow);
+  color: var(--odin-ink);
+  line-height: 16px;
+  flex-shrink: 0;
+}
+
+.km-icon-btn-sm {
+  position: relative;
+  width: 30px;
+  height: 30px;
+  border-radius: 9999px;
+  border: 1px solid var(--km-outline-variant);
+  background-color: var(--km-surface-container-lowest);
+  color: var(--km-on-surface-variant);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+  flex-shrink: 0;
+  transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
+}
+
+.km-icon-btn-sm:hover {
+  border-color: var(--odin-yellow);
+  background-color: var(--km-surface-container-low);
+  color: var(--km-on-surface);
+}
+
+.km-icon-btn-sm.active {
+  border-color: var(--odin-yellow);
+  background-color: rgba(209, 176, 90, 0.18);
+  color: var(--km-on-surface);
+}
+
+.km-icon-btn-badge {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  font-family: 'Fira Code', monospace;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1;
+  padding: 2px 4px;
+  border-radius: 9999px;
+  background-color: var(--odin-yellow);
+  color: var(--odin-ink);
+}
+
+.km-input {
+  border: 1px solid var(--km-outline-variant);
+  background-color: var(--km-surface-container-lowest);
+  color: var(--km-on-surface);
+  font-family: 'Work Sans', sans-serif;
+  outline: none;
+  box-sizing: border-box;
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.km-input:focus {
+  border-color: var(--odin-yellow);
+  box-shadow: 0 0 0 2px rgba(209, 176, 90, 0.18);
+}
+
+.km-popover {
+  background-color: var(--km-surface-container-lowest);
+  color: var(--km-on-surface);
+  border: 1px solid var(--km-outline-variant);
+  box-shadow: var(--km-popover-shadow);
+}
+
+/* Avatar Hover Email Tooltip */
+.km-avatar-hover-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.km-avatar-email-tip {
+  position: absolute;
+  left: calc(100% + 8px);
+  top: 50%;
+  transform: translateY(-50%) translateX(-4px);
+  padding: 5px 10px;
+  border-radius: 8px;
+  background-color: var(--odin-ink);
+  color: #F5F2EA;
+  border: 1px solid rgba(209, 176, 90, 0.45);
+  box-shadow: 0 10px 24px -8px rgba(0, 0, 0, 0.45);
+  font-family: 'Work Sans', sans-serif;
+  font-size: 11.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  max-width: 215px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  z-index: 65;
+  transition: opacity 140ms ease, transform 140ms ease, visibility 140ms ease;
+}
+
+.km-avatar-hover-wrap.bottom-tip .km-avatar-email-tip {
+  left: 0;
+  top: calc(100% + 8px);
+  transform: translateY(-4px);
+}
+
+.km-avatar-hover-wrap:hover .km-avatar-email-tip,
+.km-avatar-hover-wrap:focus-within .km-avatar-email-tip {
+  opacity: 1;
+  visibility: visible;
+  transform: translateY(-50%) translateX(0);
+}
+
+.km-avatar-hover-wrap.bottom-tip:hover .km-avatar-email-tip,
+.km-avatar-hover-wrap.bottom-tip:focus-within .km-avatar-email-tip {
+  transform: translateY(0);
+}
+
+/* Shell & Centered Search Pill */
 .km-studio-shell {
-  min-height: 100vh;
-  min-height: 100dvh;
+  height: 100vh;
+  height: 100dvh;
   width: 100%;
+  overflow: hidden;
   background-color: var(--km-surface);
   color: var(--km-on-surface);
   font-family: 'Work Sans', -apple-system, BlinkMacSystemFont, sans-serif;
   display: flex;
   flex-direction: column;
-  padding-bottom: 20px;
+  padding-bottom: 18px;
+  box-sizing: border-box;
 }
 
 .km-global-search-wrap {
   width: 100%;
   max-width: 680px;
-  margin: 0 auto 14px;
+  margin: 2px auto 12px;
   padding: 0 20px;
+  flex-shrink: 0;
 }
 
 .km-global-search-pill {
@@ -24,7 +165,7 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 9px 16px;
+  padding: 8px 14px;
   border-radius: 9999px;
   background-color: var(--km-surface-container-lowest);
   border: 1px solid var(--km-outline-variant);
@@ -59,7 +200,19 @@
   background-color: var(--km-surface-container);
   color: var(--km-on-surface-variant);
   border: 1px solid var(--km-outline-variant);
+  cursor: pointer;
   flex-shrink: 0;
+}
+
+.km-clear-search-btn {
+  border: none;
+  background: transparent;
+  color: var(--km-on-surface-variant);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px;
+  cursor: pointer;
 }
 
 /* Main Rounded Studio Frame */
@@ -67,7 +220,7 @@
   flex: 1;
   min-height: 0;
   width: calc(100% - 40px);
-  max-width: 1360px;
+  max-width: 1380px;
   margin: 0 auto;
   border-radius: 20px;
   background-color: var(--km-surface-container-lowest);
@@ -80,7 +233,7 @@
 
 /* Left Vertical Rail + Fly-Out Radial Trigger */
 .km-rail-strip {
-  width: 66px;
+  width: 68px;
   flex-shrink: 0;
   border-right: 1px solid var(--km-outline-variant);
   background-color: var(--km-surface-container-low);
@@ -132,7 +285,6 @@
   color: var(--km-on-surface-variant);
 }
 
-/* Fly-out Semi-Circle Radial List from Left Rail */
 @keyframes kmFlyoutExpand {
   0% {
     opacity: 0;
@@ -163,7 +315,7 @@
   background: transparent;
 }
 
-/* Split Chat Layout */
+/* ==================== SPLIT CHAT WORKSPACE ==================== */
 .km-chat-body {
   flex: 1;
   min-width: 0;
@@ -175,7 +327,7 @@
 }
 
 .km-chats-sidebar {
-  width: 304px;
+  width: 308px;
   flex-shrink: 0;
   border-right: 1px solid var(--km-outline-variant);
   background-color: var(--km-surface-container-lowest);
@@ -191,10 +343,83 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  position: relative;
+}
+
+.km-chats-head-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.km-chats-head-title h1 {
+  margin: 0;
+  font-family: 'Outfit', sans-serif;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--km-on-surface);
+}
+
+.km-chats-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  position: relative;
+}
+
+.km-dm-picker-pop {
+  position: absolute;
+  right: 0;
+  top: 38px;
+  width: 244px;
+  border-radius: 14px;
+  padding: 8px;
+  z-index: 40;
+}
+
+.km-dm-picker-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 8px 6px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--km-outline-variant);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--km-on-surface-variant);
+}
+
+.km-dm-picker-list {
+  max-height: 220px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.km-dm-picker-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: none;
+  background: transparent;
+  color: var(--km-on-surface);
+  font-size: 12.5px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+}
+
+.km-dm-picker-row:hover {
+  background-color: var(--km-surface-container);
 }
 
 .km-chats-list-scroll {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
   padding: 10px 10px 16px;
   display: flex;
@@ -202,16 +427,28 @@
   gap: 14px;
 }
 
+.km-chat-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
 .km-chat-group-label {
   display: flex;
   align-items: center;
   justify-content: space-between;
   padding: 0 6px 4px;
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 600;
-  letter-spacing: 0.4px;
+  letter-spacing: 0.45px;
   text-transform: uppercase;
   color: var(--km-on-surface-variant);
+}
+
+.km-chat-group-label-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
 }
 
 .km-chat-row {
@@ -225,6 +462,7 @@
   background: transparent;
   text-align: left;
   cursor: pointer;
+  box-sizing: border-box;
   transition: background-color 140ms ease, border-color 140ms ease;
 }
 
@@ -241,6 +479,108 @@ html.dark .km-chat-row.active {
   background-color: rgba(209, 176, 90, 0.16);
 }
 
+.km-chat-row-meeting-badge {
+  width: 36px;
+  height: 36px;
+  border-radius: 9999px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background-color: var(--odin-yellow);
+  color: var(--odin-ink);
+}
+
+.km-chat-row-content {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.km-chat-row-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.km-chat-row-name {
+  font-family: 'Outfit', sans-serif;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--km-on-surface);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.km-chat-row-time {
+  font-size: 11px;
+  color: var(--km-on-surface-variant);
+  flex-shrink: 0;
+}
+
+.km-chat-row-bottom {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.km-chat-row-snippet {
+  font-size: 11.5px;
+  color: var(--km-on-surface-variant);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.km-chat-row-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.km-chat-unread-pill {
+  font-family: 'Fira Code', monospace;
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 9999px;
+  background-color: var(--odin-yellow);
+  color: var(--odin-ink);
+}
+
+.km-star-btn {
+  border: none;
+  background: transparent;
+  padding: 2px;
+  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  color: var(--km-on-surface-variant);
+  opacity: 0;
+  transition: opacity 120ms ease, color 120ms ease;
+}
+
+.km-chat-row:hover .km-star-btn,
+.km-chat-row:focus-within .km-star-btn,
+.km-star-btn.starred,
+.km-star-btn.always-visible {
+  opacity: 1;
+}
+
+.km-star-btn.starred {
+  color: var(--odin-yellow);
+}
+
+/* Right Main Conversation Area */
 .km-chat-main {
   flex: 1;
   min-width: 0;
@@ -257,7 +597,71 @@ html.dark .km-chat-row.active {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+  flex-wrap: wrap;
   background-color: var(--km-surface-container-lowest);
+  flex-shrink: 0;
+}
+
+.km-chat-head-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.km-chat-head-info {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.km-chat-head-title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.km-chat-head-title {
+  margin: 0;
+  font-family: 'Outfit', sans-serif;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--km-on-surface);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.km-chat-head-sub {
+  font-size: 12px;
+  color: var(--km-on-surface-variant);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.km-chat-presence-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 9999px;
+  background-color: var(--status-online);
+  flex-shrink: 0;
+}
+
+.km-chat-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  position: relative;
+}
+
+.km-chat-head-divider {
+  width: 1px;
+  height: 22px;
+  margin: 0 4px;
+  background-color: var(--km-outline-variant);
 }
 
 .km-round-action-btn {
@@ -271,6 +675,7 @@ html.dark .km-chat-row.active {
   align-items: center;
   justify-content: center;
   cursor: pointer;
+  padding: 0;
   transition: border-color 150ms ease, background-color 150ms ease, transform 150ms ease;
   flex-shrink: 0;
 }
@@ -278,6 +683,11 @@ html.dark .km-chat-row.active {
 .km-round-action-btn:hover {
   border-color: var(--odin-yellow);
   background-color: var(--km-surface-container-low);
+}
+
+.km-round-action-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 .km-round-action-btn.primary {
@@ -288,6 +698,178 @@ html.dark .km-chat-row.active {
 
 .km-round-action-btn.primary:hover {
   transform: scale(1.06);
+}
+
+/* Subpanels & Wallpaper Popover */
+.km-chat-wallpaper-pop {
+  position: absolute;
+  right: 0;
+  top: 44px;
+  z-index: 40;
+  width: 244px;
+  border-radius: 14px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.km-chat-wallpaper-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.km-chat-wallpaper-preset {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  border: none;
+  background: transparent;
+  color: var(--km-on-surface);
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.km-chat-wallpaper-preset:hover {
+  background-color: var(--km-surface-container);
+}
+
+.km-chat-wallpaper-swatch {
+  width: 16px;
+  height: 16px;
+  border-radius: 5px;
+  border: 1px solid var(--km-outline-variant);
+  flex-shrink: 0;
+}
+
+.km-chat-subpanel {
+  padding: 10px 18px;
+  border-bottom: 1px solid var(--km-outline-variant);
+  background-color: var(--km-surface-container-low);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.km-chat-subpanel-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.km-chat-subpanel-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  max-height: 140px;
+  overflow-y: auto;
+}
+
+.km-chat-subpanel-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 9px;
+  background-color: var(--km-surface-container-lowest);
+  border: 1px solid var(--km-outline-variant);
+  font-size: 12px;
+}
+
+.km-member-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.km-member-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  padding: 3px 9px;
+  border-radius: 9999px;
+  background-color: var(--km-surface-container-lowest);
+  border: 1px solid var(--km-outline-variant);
+  color: var(--km-on-surface);
+}
+
+/* Messages Timeline */
+.km-chat-timeline {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 18px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.km-chat-empty-state {
+  margin: auto;
+  padding: 18px 24px;
+  border-radius: 16px;
+  border: 1px dashed var(--km-outline-variant);
+  background-color: var(--km-surface-container-low);
+  color: var(--km-on-surface-variant);
+  font-size: 13px;
+  text-align: center;
+}
+
+.km-day-divider {
+  display: flex;
+  justify-content: center;
+  margin: 4px 0;
+}
+
+.km-day-divider-pill {
+  font-size: 11px;
+  font-weight: 500;
+  padding: 3px 12px;
+  border-radius: 9999px;
+  background-color: var(--km-surface-container);
+  border: 1px solid var(--km-outline-variant);
+  color: var(--km-on-surface-variant);
+}
+
+.km-msg-group {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+.km-msg-group.mine {
+  align-items: flex-end;
+}
+
+.km-msg-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--km-on-surface-variant);
+}
+
+.km-msg-bubble-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  max-width: min(78%, 680px);
+}
+
+.km-msg-bubble-row.mine {
+  flex-direction: row-reverse;
 }
 
 .km-msg-bubble-in {
@@ -320,6 +902,28 @@ html.dark .km-msg-bubble-out {
   border-color: #EECB72;
 }
 
+.km-msg-reply-quote {
+  font-size: 11.5px;
+  padding: 4px 8px;
+  margin-bottom: 6px;
+  border-radius: 6px;
+  background-color: rgba(0, 0, 0, 0.08);
+  border-left: 2px solid var(--odin-yellow);
+}
+
+.km-msg-hover-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  opacity: 0;
+  transition: opacity 140ms ease;
+}
+
+.km-msg-group:hover .km-msg-hover-actions,
+.km-msg-group:focus-within .km-msg-hover-actions {
+  opacity: 1;
+}
+
 .km-attachment-card {
   margin-top: 8px;
   padding: 8px 12px;
@@ -334,12 +938,150 @@ html.dark .km-msg-bubble-out {
   cursor: pointer;
 }
 
-/* Meetings Board View */
+.km-attachment-card-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  color: var(--km-on-surface);
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.km-attachment-open {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--km-on-surface-variant);
+  flex-shrink: 0;
+}
+
+.km-link-preview-card {
+  display: block;
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--km-outline-variant);
+  background-color: var(--km-surface-container-lowest);
+  text-decoration: none;
+  color: var(--km-on-surface);
+}
+
+.km-react-picker-pop {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 9999px;
+}
+
+.km-emoji-choice-btn {
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  font-size: 16px;
+  padding: 2px;
+  line-height: 1;
+}
+
+.km-react-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.km-react-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 9999px;
+  font-size: 11.5px;
+  border: 1px solid var(--km-outline-variant);
+  background-color: var(--km-surface-container-lowest);
+  color: var(--km-on-surface);
+  cursor: pointer;
+}
+
+.km-react-pill.mine {
+  border-color: var(--odin-yellow);
+  background-color: rgba(209, 176, 90, 0.2);
+}
+
+/* Composer */
+.km-composer-banner {
+  padding: 8px 18px;
+  border-top: 1px solid var(--km-outline-variant);
+  background-color: var(--km-surface-container-low);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  flex-shrink: 0;
+}
+
+.km-composer-banner-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border-radius: 9999px;
+  background-color: var(--km-surface-container-lowest);
+  border: 1px solid var(--km-outline-variant);
+}
+
+.km-composer-tray {
+  padding: 10px 18px;
+  border-top: 1px solid var(--km-outline-variant);
+  background-color: var(--km-surface-container-lowest);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.km-composer-gif-card {
+  width: 92px;
+  padding: 0;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid var(--km-outline-variant);
+  background: transparent;
+  color: var(--km-on-surface);
+  cursor: pointer;
+}
+
+.km-composer-gif-card img {
+  width: 100%;
+  height: 54px;
+  object-fit: cover;
+  display: block;
+}
+
+.km-composer-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 18px;
+  border-top: 1px solid var(--km-outline-variant);
+  background-color: var(--km-surface-container-lowest);
+  flex-shrink: 0;
+}
+
+.km-composer-input {
+  flex: 1;
+  min-width: 0;
+  border-radius: 9999px;
+  padding: 9px 16px;
+  font-size: 13.5px;
+}
+
+/* ==================== MEETINGS BOARD VIEW ==================== */
 .km-meetings-body {
   flex: 1;
   min-width: 0;
   min-height: 0;
-  padding: 18px 24px 24px;
+  padding: 20px 24px 24px;
   display: flex;
   flex-direction: column;
   gap: 18px;
@@ -353,6 +1095,28 @@ html.dark .km-msg-bubble-out {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+  flex-wrap: wrap;
+}
+
+.km-meetings-head-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.km-meetings-head-left h1 {
+  margin: 0;
+  font-family: 'Outfit', sans-serif;
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--km-on-surface);
+}
+
+.km-meetings-filters {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   flex-wrap: wrap;
 }
 
@@ -377,17 +1141,60 @@ html.dark .km-msg-bubble-out {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
   padding: 2px 4px;
+}
+
+.km-meetings-col-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.km-meetings-col-title-row h2 {
+  margin: 0;
+  font-family: 'Outfit', sans-serif;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--km-on-surface);
+}
+
+.km-meetings-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 9999px;
+  background-color: var(--odin-yellow);
+  flex-shrink: 0;
+}
+
+.km-meetings-col-count {
+  font-family: 'Fira Code', monospace;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 9999px;
+  background-color: var(--km-surface-container);
+  color: var(--km-on-surface-variant);
+  border: 1px solid var(--km-outline-variant);
+}
+
+.km-meetings-empty {
+  border-radius: 12px;
+  padding: 14px;
+  font-size: 12.5px;
+  color: var(--km-on-surface-variant);
+  border: 1px dashed var(--km-outline-variant);
+  background-color: var(--km-surface-container-lowest);
 }
 
 .km-board-card {
   border-radius: 14px;
   background-color: var(--km-surface-container-lowest);
   border: 1px solid var(--km-outline-variant);
-  padding: 12px;
+  padding: 13px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 9px;
   transition: border-color 150ms ease, box-shadow 150ms ease;
 }
 
@@ -400,10 +1207,146 @@ html.dark .km-msg-bubble-out {
   border-color: var(--odin-yellow);
 }
 
+.km-board-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+}
+
+.km-board-card-time {
+  color: var(--km-on-surface-variant);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.km-board-card-badge {
+  font-family: 'Work Sans', sans-serif;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 9999px;
+  background-color: var(--km-surface-container);
+  color: var(--km-on-surface-variant);
+  border: 1px solid var(--km-outline-variant);
+  flex-shrink: 0;
+}
+
+.km-board-card-badge.soon {
+  background-color: var(--odin-yellow);
+  color: var(--odin-ink);
+  border-color: var(--odin-yellow);
+}
+
+.km-board-card-title {
+  border: none;
+  background: transparent;
+  padding: 0;
+  text-align: left;
+  font-family: 'Outfit', sans-serif;
+  font-size: 14.5px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--km-on-surface);
+  cursor: pointer;
+}
+
+.km-board-card-title:hover {
+  text-decoration: underline;
+}
+
+.km-board-card-sub {
+  font-size: 12px;
+  color: var(--km-on-surface-variant);
+  margin-top: 2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.km-board-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 4px;
+}
+
+.km-avatar-stack {
+  display: flex;
+  align-items: center;
+}
+
+.km-avatar-stack-list {
+  display: flex;
+  align-items: center;
+}
+
+.km-avatar-stack-item {
+  border-radius: 9999px;
+  border: 2px solid var(--km-surface-container-lowest);
+  margin-left: -7px;
+}
+
+.km-avatar-stack-item:first-child {
+  margin-left: 0;
+}
+
+.km-avatar-stack-extra {
+  margin-left: 7px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--km-on-surface-variant);
+}
+
+/* ==================== SHARED MODAL OVERLAYS ==================== */
+.km-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background-color: rgba(12, 16, 20, 0.54);
+  backdrop-filter: blur(4px);
+}
+
+.km-modal-card {
+  width: 100%;
+  max-width: 520px;
+  max-height: min(88vh, 720px);
+  overflow-y: auto;
+  border-radius: 18px;
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.km-modal-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.km-modal-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--km-outline-variant);
+}
+
 .km-mobile-back-chats {
   display: none;
 }
 
+/* ==================== RESPONSIVE BREAKPOINTS ==================== */
 @media (max-width: 1060px) {
   .km-meetings-columns {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -412,11 +1355,16 @@ html.dark .km-msg-bubble-out {
 
 @media (max-width: 860px) {
   .km-studio-shell {
-    padding-bottom: 76px;
+    height: auto;
+    min-height: 100vh;
+    min-height: 100dvh;
+    overflow: visible;
+    padding-bottom: 78px;
   }
 
   .km-studio-frame {
     width: calc(100% - 20px);
+    min-height: calc(100dvh - 186px);
     border-radius: 16px;
   }
 
@@ -457,6 +1405,14 @@ html.dark .km-msg-bubble-out {
   }
 
   .km-chat-conv-head {
+    padding: 10px 12px;
+  }
+
+  .km-chat-timeline {
+    padding: 14px;
+  }
+
+  .km-composer-bar {
     padding: 10px 12px;
   }
 }

@@ -209,6 +209,7 @@ export const StudioHeader: React.FC<StudioHeaderProps> = ({
 
         <button
           type="button"
+          title={currentUser.email ? `${currentUser.display_name} (${currentUser.email})` : currentUser.display_name}
           aria-label="Open profile status and settings menu"
           aria-expanded={profileMenuOpen}
           aria-haspopup="true"

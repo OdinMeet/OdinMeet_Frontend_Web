@@ -34,7 +34,7 @@ export const StudioNotesModal: React.FC<StudioNotesModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/45 backdrop-blur-xs"
+      className="km-modal-backdrop"
       role="dialog"
       aria-modal="true"
       aria-label="Workspace scratchpad notes"
@@ -42,17 +42,24 @@ export const StudioNotesModal: React.FC<StudioNotesModalProps> = ({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="km-popover w-full max-w-lg rounded-2xl p-5 shadow-2xl flex flex-col gap-3">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
+      <div className="km-modal-card km-popover">
+        <div className="km-modal-head">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <span
-              className="material-symbols-outlined text-[20px]"
-              style={{ color: 'var(--odin-yellow)' }}
+              className="material-symbols-outlined"
+              style={{ fontSize: 20, color: 'var(--odin-yellow)' }}
               aria-hidden="true"
             >
               edit_note
             </span>
-            <h3 className="font-headline text-[16px] font-semibold m-0">
+            <h3
+              style={{
+                margin: 0,
+                fontFamily: 'Outfit, sans-serif',
+                fontSize: 16,
+                fontWeight: 600,
+              }}
+            >
               Studio Scratchpad Notes
             </h3>
           </div>
@@ -79,16 +86,28 @@ export const StudioNotesModal: React.FC<StudioNotesModalProps> = ({
           }}
           rows={8}
           placeholder="Jot down meeting takeaways, room codes, or action items (auto-saved locally)..."
-          className="km-input w-full rounded-xl p-3 text-[13.5px] leading-relaxed resize-y"
+          className="km-input"
+          style={{
+            width: '100%',
+            borderRadius: 12,
+            padding: 12,
+            fontSize: 13.5,
+            lineHeight: 1.5,
+            resize: 'vertical',
+          }}
         />
 
-        <div className="flex items-center justify-between text-[12px] km-muted">
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            fontSize: 12,
+          }}
+          className="km-muted"
+        >
           <span>Auto-saved to your browser workspace</span>
-          <button
-            type="button"
-            onClick={onClose}
-            className="km-pill-primary"
-          >
+          <button type="button" onClick={onClose} className="km-pill-primary">
             Done
           </button>
         </div>
