@@ -758,8 +758,11 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
         return conversationsApi.messages(conv.id, 60);
       })
       .then((msgs) => {
+        const ordered = [...msgs].sort(
+          (a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
+        );
         setChatMessages(
-          msgs.map((m: ChatMessage) => ({
+          ordered.map((m: ChatMessage) => ({
             id: m.id,
             sender_name:
               currentUser && m.sender_id === currentUser.id

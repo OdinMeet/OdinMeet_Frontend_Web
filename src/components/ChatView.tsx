@@ -109,6 +109,12 @@ const STUDIO_GIFS = [
   { label: 'Mind Blown', url: 'https://media.giphy.com/media/xT0xeJpnrWC4XWblEk/giphy.gif' },
 ];
 
+function sortMessagesChronological(list: ChatMessage[]): ChatMessage[] {
+  return [...list].sort(
+    (a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
+  );
+}
+
 function resolveBgCss(bg?: BackgroundSpec | Record<string, unknown> | null): string {
   if (!bg || typeof bg !== 'object') return 'transparent';
   const spec = bg as BackgroundSpec;
@@ -350,7 +356,8 @@ export const ChatView: React.FC<ChatViewProps> = ({
     ])
       .then(([msgs, bgRes]) => {
         if (cancelled) return;
-        setMessages(msgs);
+        const ordered = sortMessagesChronological(msgs);
+        setMessages(ordered);
         if (bgRes) {
           const personalCss = bgRes.personal_background
             ? resolveBgCss(bgRes.personal_background)
@@ -362,8 +369,8 @@ export const ChatView: React.FC<ChatViewProps> = ({
               : convCss
           );
         }
-        if (msgs.length > 0) {
-          const lastId = msgs[msgs.length - 1].id;
+        if (ordered.length > 0) {
+          const lastId = ordered[ordered.length - 1].id;
           void conversationsApi.markRead(activeId, lastId).catch(() => {});
         }
         void loadConversationDetails(activeId);
@@ -413,7 +420,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
           const incoming = data.message as ChatMessage;
           setMessages((prev) => {
             if (prev.some((m) => m.id === incoming.id)) return prev;
-            return [...prev, incoming];
+            return sortMessagesChronological([...prev, incoming]);
           });
           if (incoming.sender_id !== currentUser.id) {
             void conversationsApi.markRead(activeId, incoming.id).catch(() => {});
@@ -541,7 +548,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
           await attachmentsApi.complete(att.id, sent.id).catch(() => {});
         }
         const refreshed = await conversationsApi.messages(activeId);
-        setMessages(refreshed);
+        setMessages(sortMessagesChronological(refreshed));
       }
 
       setDraft('');
@@ -603,7 +610,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
       }
       if (activeId) {
         const refreshed = await conversationsApi.messages(activeId);
-        setMessages(refreshed);
+        setMessages(sortMessagesChronological(refreshed));
       }
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Reaction failed.');
