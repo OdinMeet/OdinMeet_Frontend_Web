@@ -211,6 +211,7 @@ interface SharedMediaPlayerProps {
   canControl: boolean;
   isHostOrMod: boolean;
   compact?: boolean;
+  onShareTab?: () => void;
   onControl: (
     action: 'play' | 'pause' | 'seek' | 'set_rate',
     positionMs?: number,
@@ -224,6 +225,7 @@ export const SharedMediaPlayer: React.FC<SharedMediaPlayerProps> = ({
   canControl,
   isHostOrMod,
   compact = false,
+  onShareTab,
   onControl,
   onClear,
 }) => {
@@ -514,6 +516,50 @@ export const SharedMediaPlayer: React.FC<SharedMediaPlayerProps> = ({
           )}
         </div>
       </div>
+
+      {/* Blocked-iframe guidance bar for arbitrary webpages (e.g. X-Frame-Options: DENY) */}
+      {resolved.kind === 'iframe' && !resolved.src.includes('/embed') && !resolved.src.includes('player.') && !resolved.src.includes('drive.google.com') && (
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 10,
+            flexWrap: 'wrap',
+            padding: '8px 12px',
+            borderRadius: 10,
+            background: 'rgba(209, 176, 90, 0.14)',
+            border: '1px solid rgba(209, 176, 90, 0.35)',
+            fontSize: 12,
+            color: '#F5F2EA',
+          }}
+        >
+          <span>
+            If this site shows <strong>"refused to connect"</strong>, it blocks iframe embedding. Open it in a tab and share that tab with audio.
+          </span>
+          <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
+            <a
+              href={resolved.originalUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="pill-btn"
+              style={{ padding: '4px 10px', fontSize: 11.5, textDecoration: 'none' }}
+            >
+              <ExternalLink size={12} /> Open in Tab
+            </a>
+            {onShareTab && (
+              <button
+                type="button"
+                onClick={onShareTab}
+                className="pill-btn pill-btn-primary"
+                style={{ padding: '4px 10px', fontSize: 11.5 }}
+              >
+                Share Tab + Audio
+              </button>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Large Media Stage */}
       <div

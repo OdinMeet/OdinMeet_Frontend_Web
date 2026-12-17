@@ -1893,6 +1893,7 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
                       session={sharedMedia}
                       canControl={canControlMedia}
                       isHostOrMod={isHostOrMod}
+                      onShareTab={() => void startOrStopScreenShare()}
                       onControl={(action, pos, rate) =>
                         void handleMediaControl(action, pos, rate)
                       }
@@ -2004,8 +2005,8 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
                 onClick={() => void toggleMic()}
                 aria-label={micEnabled ? 'Mute microphone' : 'Unmute microphone'}
                 style={{
-                  background: micEnabled ? 'var(--bg-sage-soft)' : '#FEE2E2',
-                  color: micEnabled ? 'var(--text-primary)' : '#B91C1C',
+                  background: micEnabled ? '#F3F3F6' : '#FEE2E2',
+                  color: micEnabled ? '#1A1C1E' : '#B91C1C',
                   borderColor: 'transparent',
                 }}
               >
@@ -2018,8 +2019,8 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
                 onClick={() => void toggleCam()}
                 aria-label={camEnabled ? 'Turn camera off' : 'Turn camera on'}
                 style={{
-                  background: camEnabled ? 'var(--bg-sage-soft)' : '#FEE2E2',
-                  color: camEnabled ? 'var(--text-primary)' : '#B91C1C',
+                  background: camEnabled ? '#F3F3F6' : '#FEE2E2',
+                  color: camEnabled ? '#1A1C1E' : '#B91C1C',
                   borderColor: 'transparent',
                 }}
               >
@@ -2035,8 +2036,8 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
                   }
                   aria-label="Screen share options"
                   style={{
-                    background: screenEnabled ? 'var(--accent-green-light)' : '#E0F2FE',
-                    color: screenEnabled ? 'var(--accent-green)' : '#0369A1',
+                    background: screenEnabled ? '#F5E1B5' : '#E0F2FE',
+                    color: screenEnabled ? '#755B09' : '#0369A1',
                     borderColor: 'transparent',
                   }}
                 >
@@ -2052,6 +2053,7 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
                       transform: 'translateX(-50%)',
                       width: 220,
                       background: '#ffffff',
+                      color: '#1A1C1E',
                       borderRadius: 14,
                       border: '1px solid var(--border-subtle)',
                       boxShadow: 'var(--shadow-card)',
@@ -2098,8 +2100,13 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
                     type="button"
                     className="icon-circle-btn"
                     onClick={() => setShowMediaPanel((p) => !p)}
-                    aria-label="Collaborative external media playback"
-                    style={{ background: 'var(--bg-sage-soft)', borderColor: 'transparent' }}
+                    aria-label="Play video or shared media"
+                    title="Play video or media link"
+                    style={{
+                      background: sharedMedia || showMediaPanel ? '#F5E1B5' : '#F3F3F6',
+                      color: sharedMedia || showMediaPanel ? '#755B09' : '#1A1C1E',
+                      borderColor: 'transparent',
+                    }}
                   >
                     <Film size={16} />
                   </button>
@@ -2112,8 +2119,9 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
                         bottom: 48,
                         left: '50%',
                         transform: 'translateX(-50%)',
-                        width: 260,
+                        width: 280,
                         background: '#ffffff',
+                        color: '#1A1C1E',
                         borderRadius: 14,
                         border: '1px solid var(--border-subtle)',
                         boxShadow: 'var(--shadow-card)',
@@ -2122,7 +2130,9 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
                         gap: 8,
                       }}
                     >
-                      <div style={{ fontSize: 12.5, fontWeight: 700 }}>Play Video / Media Link</div>
+                      <div style={{ fontSize: 12.5, fontWeight: 700, color: '#1A1C1E' }}>
+                        Play Video / Media Link
+                      </div>
                       <select
                         value={mediaTypeInput}
                         onChange={(e) => setMediaTypeInput(e.target.value as MediaType)}
@@ -2130,6 +2140,8 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
                           padding: '6px 10px',
                           borderRadius: 8,
                           border: '1px solid var(--border-subtle)',
+                          background: '#ffffff',
+                          color: '#1A1C1E',
                           fontSize: 12.5,
                         }}
                       >
@@ -2142,16 +2154,32 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
                         required
                         value={mediaUrlInput}
                         onChange={(e) => setMediaUrlInput(e.target.value)}
-                        placeholder="YouTube, Vimeo, MP4, or any video URL"
+                        placeholder="YouTube, Vimeo, MP4, or video link"
                         style={{
                           padding: '7px 10px',
                           borderRadius: 8,
                           border: '1px solid var(--border-subtle)',
+                          background: '#ffffff',
+                          color: '#1A1C1E',
                           fontSize: 12.5,
                         }}
                       />
+                      <div style={{ fontSize: 11, color: '#4D4638', lineHeight: 1.35 }}>
+                        Direct MP4/YouTube/Vimeo/Drive links play directly. Sites that block embedding can be shared via a browser tab with audio.
+                      </div>
                       <button type="submit" className="pill-btn pill-btn-primary" style={{ justifyContent: 'center' }}>
                         Play for Everyone
+                      </button>
+                      <button
+                        type="button"
+                        className="pill-btn"
+                        style={{ justifyContent: 'center', fontSize: 12 }}
+                        onClick={() => {
+                          setShowMediaPanel(false);
+                          void startOrStopScreenShare();
+                        }}
+                      >
+                        <MonitorUp size={13} /> Share Browser Tab + Audio
                       </button>
                     </form>
                   )}
