@@ -330,6 +330,15 @@ export default function App() {
     mode: 'audio' | 'video' | 'screen' = 'video'
   ) => {
     setGlobalError(null);
+    if (activeJoinData?.meeting.id === meetingId) {
+      setView('meeting');
+      return;
+    }
+    if (activeJoinData) {
+      await meetingsApi
+        .leave(activeJoinData.meeting.id, activeJoinData.guest_token)
+        .catch(() => {});
+    }
     try {
       const joined = await meetingsApi.join(meetingId, {});
       setMeetingInitialMode(mode);
@@ -729,24 +738,30 @@ export default function App() {
         </div>
       )}
 
-      {view === 'meeting' && activeJoinData ? (
+      {activeJoinData && (
         <MeetingRoom
+          key={activeJoinData.meeting.id}
           joinData={activeJoinData}
           initialMode={meetingInitialMode}
           currentUser={user}
+          minimized={Boolean(user) && view !== 'meeting'}
+          onMinimize={user ? () => setView('hub') : undefined}
+          onMaximize={() => setView('meeting')}
           onLeave={() => {
             if (activeCall) {
               void callsApi.end(activeCall.id).catch(() => {});
               setActiveCall(null);
             }
             setActiveJoinData(null);
-            setView(user ? 'hub' : 'hub');
+            setView((prev) => (prev === 'meeting' ? 'hub' : prev));
             if (user) {
               void loadStudioData(user);
             }
           }}
         />
-      ) : view === 'chat' && user ? (
+      )}
+
+      {view === 'meeting' && activeJoinData ? null : view === 'chat' && user ? (
         <ChatView
           currentUser={user}
           users={users}

@@ -1,26 +1,27 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowLeft,
   BarChart2,
-  Captions,
   Check,
+  Columns2,
   Film,
+  Focus,
   Grid,
   Hand,
+  LayoutGrid,
   Lock,
+  Maximize2,
   MessageSquare,
   Mic,
   MicOff,
   MonitorUp,
-  Pause,
   PhoneOff,
-  Play,
+  Pin,
   Radio,
   RotateCcw,
   Send,
   ShieldAlert,
-  SkipBack,
-  SkipForward,
-  Sparkles,
+  SlidersHorizontal,
   Unlock,
   UserMinus,
   Users,
@@ -43,7 +44,6 @@ import {
 import {
   ApiError,
   LIVEKIT_URL,
-  aiApi,
   breakoutsApi,
   conversationsApi,
   mediaApi,
@@ -59,13 +59,14 @@ import type {
   MeetingParticipant,
   MeetingRole,
   SpeakingRequest,
-  TranscriptSegment,
   UserProfile,
 } from '../types/api';
 import { Avatar } from './Avatar';
-import { AiPanel, BreakoutsPanel, PollsPanel, RecordingsPanel } from './MeetingPanels';
+import { BreakoutsPanel, PollsPanel, RecordingsPanel } from './MeetingPanels';
+import { SharedMediaPlayer, normalizeMediaUrl } from './SharedMediaPlayer';
 
-type DrawerTab = 'chat' | 'participants' | 'polls' | 'breakouts' | 'recordings' | 'ai';
+type DrawerTab = 'chat' | 'participants' | 'polls' | 'breakouts' | 'recordings';
+type MeetingViewLayout = 'gallery' | 'spotlight' | 'sidebar';
 
 interface MeetingChatItem {
   id: string;
@@ -79,28 +80,33 @@ interface ParticipantTileProps {
   participant: Participant;
   isSpeaking: boolean;
   isLocal: boolean;
+  compact?: boolean;
+  isPinned?: boolean;
+  onClick?: () => void;
 }
 
 const ParticipantTile: React.FC<ParticipantTileProps> = ({
   participant,
   isSpeaking,
   isLocal,
+  compact = false,
+  isPinned = false,
+  onClick,
 }) => {
   const videoRef = useRef<HTMLVideoElement>(null);
   const [hasVideo, setHasVideo] = useState(false);
   const [isMicOn, setIsMicOn] = useState(false);
 
   useEffect(() => {
+    const el = videoRef.current;
     const syncTracks = () => {
       const camPub = participant.getTrackPublication(Track.Source.Camera);
-      const screenPub = participant.getTrackPublication(Track.Source.ScreenShare);
       const micPub = participant.getTrackPublication(Track.Source.Microphone);
 
       setIsMicOn(Boolean(micPub && !micPub.isMuted));
 
-      const chosenTrack = screenPub?.track ?? camPub?.track;
-      const isSubscribedOrLocal =
-        chosenTrack && (isLocal || screenPub?.isSubscribed || camPub?.isSubscribed);
+      const chosenTrack = camPub?.track;
+      const isSubscribedOrLocal = chosenTrack && (isLocal || camPub?.isSubscribed);
 
       if (chosenTrack && isSubscribedOrLocal && videoRef.current && !chosenTrack.isMuted) {
         chosenTrack.attach(videoRef.current);
@@ -128,6 +134,9 @@ const ParticipantTile: React.FC<ParticipantTileProps> = ({
       participant.off('trackUnsubscribed', syncTracks);
       participant.off('localTrackPublished', syncTracks);
       participant.off('localTrackUnpublished', syncTracks);
+      if (el) {
+        participant.getTrackPublication(Track.Source.Camera)?.track?.detach(el);
+      }
     };
   }, [participant, isLocal]);
 
@@ -135,17 +144,39 @@ const ParticipantTile: React.FC<ParticipantTileProps> = ({
 
   return (
     <div
+      role={onClick ? 'button' : undefined}
+      tabIndex={onClick ? 0 : undefined}
+      onClick={onClick}
+      onKeyDown={
+        onClick
+          ? (e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                onClick();
+              }
+            }
+          : undefined
+      }
+      title={onClick ? (isPinned ? 'Click to unpin' : 'Click to spotlight') : undefined}
       style={{
         position: 'relative',
-        borderRadius: 14,
+        borderRadius: compact ? 10 : 14,
         overflow: 'hidden',
         background: 'var(--bg-dark-tile)',
-        border: isSpeaking ? '2px solid var(--speaker-ring)' : '1px solid rgba(255,255,255,0.08)',
-        boxShadow: isSpeaking ? '0 0 0 1px rgba(74, 222, 128, 0.3)' : 'none',
-        minHeight: 190,
+        border: isSpeaking
+          ? '2px solid var(--speaker-ring)'
+          : isPinned
+            ? '2px solid #D1B05A'
+            : '1px solid rgba(255,255,255,0.1)',
+        boxShadow: isSpeaking ? '0 0 0 1px rgba(209, 176, 90, 0.35)' : 'none',
+        minHeight: compact ? 96 : 190,
+        height: compact ? 106 : '100%',
+        width: compact ? 168 : '100%',
+        flexShrink: 0,
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
+        cursor: onClick ? 'pointer' : 'default',
       }}
     >
       <video
@@ -162,8 +193,30 @@ const ParticipantTile: React.FC<ParticipantTileProps> = ({
       />
 
       {!hasVideo && (
-        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8 }}>
-          <Avatar name={displayName} size={64} />
+        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6 }}>
+          <Avatar name={displayName} size={compact ? 36 : 64} />
+        </div>
+      )}
+
+      {/* Pin indicator */}
+      {isPinned && (
+        <div
+          style={{
+            position: 'absolute',
+            left: 8,
+            top: 8,
+            padding: '2px 7px',
+            borderRadius: 9999,
+            background: '#D1B05A',
+            color: '#0C181F',
+            fontSize: 10,
+            fontWeight: 700,
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 3,
+          }}
+        >
+          <Pin size={10} /> {compact ? '' : 'Pinned'}
         </div>
       )}
 
@@ -171,40 +224,144 @@ const ParticipantTile: React.FC<ParticipantTileProps> = ({
       <div
         style={{
           position: 'absolute',
-          left: 10,
-          bottom: 10,
-          padding: '4px 10px',
+          left: compact ? 6 : 10,
+          bottom: compact ? 6 : 10,
+          maxWidth: compact ? 'calc(100% - 40px)' : 'calc(100% - 56px)',
+          overflow: 'hidden',
+          textOverflow: 'ellipsis',
+          whiteSpace: 'nowrap',
+          padding: compact ? '2px 7px' : '4px 10px',
           borderRadius: 8,
-          background: 'rgba(17, 21, 18, 0.72)',
+          background: 'rgba(17, 21, 18, 0.76)',
           backdropFilter: 'blur(6px)',
           color: '#ffffff',
-          fontSize: 12,
+          fontSize: compact ? 10.5 : 12,
           fontWeight: 500,
         }}
       >
         {displayName}
         {isLocal ? ' (You)' : ''}
-        {isSpeaking ? ' (Speaking)' : ''}
+        {!compact && isSpeaking ? ' • Speaking' : ''}
       </div>
 
       {/* Mic status badge */}
       <div
         style={{
           position: 'absolute',
-          right: 10,
-          bottom: 10,
-          width: 28,
-          height: 28,
+          right: compact ? 6 : 10,
+          bottom: compact ? 6 : 10,
+          width: compact ? 22 : 28,
+          height: compact ? 22 : 28,
           borderRadius: 9999,
-          background: isSpeaking ? 'var(--speaker-ring)' : 'rgba(17, 21, 18, 0.72)',
-          color: isSpeaking ? '#0B2412' : '#ffffff',
+          background: isSpeaking ? 'var(--speaker-ring)' : 'rgba(17, 21, 18, 0.76)',
+          color: isSpeaking ? '#0C181F' : '#ffffff',
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
         }}
         aria-label={isMicOn ? 'Microphone on' : 'Microphone muted'}
       >
-        {isMicOn ? <Mic size={14} /> : <MicOff size={14} />}
+        {isMicOn ? <Mic size={compact ? 11 : 14} /> : <MicOff size={compact ? 11 : 14} />}
+      </div>
+    </div>
+  );
+};
+
+interface ScreenShareTileProps {
+  participant: Participant;
+  isLocal: boolean;
+  mini?: boolean;
+}
+
+const ScreenShareTile: React.FC<ScreenShareTileProps> = ({
+  participant,
+  isLocal,
+  mini = false,
+}) => {
+  const videoRef = useRef<HTMLVideoElement>(null);
+
+  useEffect(() => {
+    const el = videoRef.current;
+    const syncScreen = () => {
+      const pub = participant.getTrackPublication(Track.Source.ScreenShare);
+      const track = pub?.track;
+      const ready = track && (isLocal || pub?.isSubscribed) && !track.isMuted;
+      if (ready && videoRef.current) {
+        track.attach(videoRef.current);
+      } else if (videoRef.current) {
+        track?.detach(videoRef.current);
+      }
+    };
+    syncScreen();
+    participant.on('trackSubscribed', syncScreen);
+    participant.on('trackUnsubscribed', syncScreen);
+    participant.on('trackMuted', syncScreen);
+    participant.on('trackUnmuted', syncScreen);
+    participant.on('localTrackPublished', syncScreen);
+    participant.on('localTrackUnpublished', syncScreen);
+    return () => {
+      participant.off('trackSubscribed', syncScreen);
+      participant.off('trackUnsubscribed', syncScreen);
+      participant.off('trackMuted', syncScreen);
+      participant.off('trackUnmuted', syncScreen);
+      participant.off('localTrackPublished', syncScreen);
+      participant.off('localTrackUnpublished', syncScreen);
+      if (el) {
+        participant.getTrackPublication(Track.Source.ScreenShare)?.track?.detach(el);
+      }
+    };
+  }, [participant, isLocal]);
+
+  const owner = participant.name || participant.identity || 'Presenter';
+
+  return (
+    <div
+      style={{
+        position: 'relative',
+        flex: 1,
+        minHeight: mini ? 140 : 340,
+        maxHeight: mini ? 170 : undefined,
+        borderRadius: mini ? 10 : 16,
+        overflow: 'hidden',
+        background: '#050607',
+        border: '1.5px solid rgba(209, 176, 90, 0.5)',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+      }}
+    >
+      <video
+        ref={videoRef}
+        autoPlay
+        playsInline
+        muted
+        style={{
+          width: '100%',
+          height: '100%',
+          objectFit: 'contain',
+          display: 'block',
+        }}
+      />
+      <div
+        style={{
+          position: 'absolute',
+          left: 10,
+          top: 10,
+          padding: '3px 9px',
+          borderRadius: 9999,
+          background: 'rgba(12, 24, 31, 0.85)',
+          border: '1px solid rgba(209, 176, 90, 0.6)',
+          color: '#D1B05A',
+          fontSize: mini ? 10 : 11.5,
+          fontWeight: 600,
+          display: 'inline-flex',
+          alignItems: 'center',
+          gap: 5,
+        }}
+      >
+        <MonitorUp size={mini ? 11 : 13} />
+        {owner}
+        {isLocal ? ' (You)' : ''} • Screen Share
       </div>
     </div>
   );
@@ -214,6 +371,9 @@ interface MeetingRoomProps {
   joinData: JoinMeetingResponse;
   initialMode?: 'audio' | 'video' | 'screen';
   currentUser?: UserProfile | null;
+  minimized?: boolean;
+  onMinimize?: () => void;
+  onMaximize?: () => void;
   onLeave: () => void;
 }
 
@@ -221,15 +381,78 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
   joinData,
   initialMode = 'video',
   currentUser,
+  minimized = false,
+  onMinimize,
+  onMaximize,
   onLeave,
 }) => {
   const [meeting, setMeeting] = useState(joinData.meeting);
   const [waitingStatus, setWaitingStatus] = useState(joinData.waiting_status);
   const [permissions, setPermissions] = useState(joinData.permissions);
   const [drawer, setDrawer] = useState<DrawerTab | null>('chat');
+  const [viewLayout, setViewLayout] = useState<MeetingViewLayout>('gallery');
+  const [pinnedIdentity, setPinnedIdentity] = useState<string | null>(null);
+  const [lastSpeakerIdentity, setLastSpeakerIdentity] = useState<string | null>(null);
   const [elapsedSec, setElapsedSec] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+
+  // Draggable minimized PiP position
+  const [miniPos, setMiniPos] = useState<{ x: number; y: number }>(() => {
+    if (typeof window === 'undefined') return { x: 24, y: 24 };
+    return {
+      x: Math.max(12, window.innerWidth - 372),
+      y: Math.max(12, window.innerHeight - 330),
+    };
+  });
+  const dragStateRef = useRef<{
+    dragging: boolean;
+    startX: number;
+    startY: number;
+    origX: number;
+    origY: number;
+  }>({ dragging: false, startX: 0, startY: 0, origX: 0, origY: 0 });
+  const miniCardRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!minimized) return;
+    const clampPos = () => {
+      const cardW = miniCardRef.current?.offsetWidth || 352;
+      const cardH = miniCardRef.current?.offsetHeight || 280;
+      setMiniPos((prev) => ({
+        x: Math.max(8, Math.min(prev.x, window.innerWidth - cardW - 8)),
+        y: Math.max(8, Math.min(prev.y, window.innerHeight - cardH - 8)),
+      }));
+    };
+    clampPos();
+    window.addEventListener('resize', clampPos);
+    return () => window.removeEventListener('resize', clampPos);
+  }, [minimized]);
+
+  useEffect(() => {
+    const onPointerMove = (e: PointerEvent) => {
+      const st = dragStateRef.current;
+      if (!st.dragging) return;
+      const dx = e.clientX - st.startX;
+      const dy = e.clientY - st.startY;
+      const cardW = miniCardRef.current?.offsetWidth || 352;
+      const cardH = miniCardRef.current?.offsetHeight || 280;
+      const nextX = Math.max(8, Math.min(st.origX + dx, window.innerWidth - cardW - 8));
+      const nextY = Math.max(8, Math.min(st.origY + dy, window.innerHeight - cardH - 8));
+      setMiniPos({ x: nextX, y: nextY });
+    };
+    const onPointerUp = () => {
+      dragStateRef.current.dragging = false;
+    };
+    window.addEventListener('pointermove', onPointerMove);
+    window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointercancel', onPointerUp);
+    return () => {
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointercancel', onPointerUp);
+    };
+  }, []);
 
   // Active LiveKit connection target (main room or breakout room)
   const [activeRoomTarget, setActiveRoomTarget] = useState<{
@@ -316,20 +539,11 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
   const [mediaUrlInput, setMediaUrlInput] = useState('');
   const [mediaTypeInput, setMediaTypeInput] = useState<MediaType>('video');
   const [sharedMedia, setSharedMedia] = useState<MediaSession | null>(null);
-  const sharedVideoRef = useRef<HTMLVideoElement | null>(null);
 
   // Studio Panels refresh signals
   const [pollsSignal, setPollsSignal] = useState(0);
   const [breakoutsSignal, setBreakoutsSignal] = useState(0);
   const [recordingsSignal, setRecordingsSignal] = useState(0);
-  const [transcriptSignal, setTranscriptSignal] = useState(0);
-  const [summarySignal, setSummarySignal] = useState(0);
-
-  // Live Captions & Speech Recognition
-  const [showCaptionsOverlay, setShowCaptionsOverlay] = useState(false);
-  const [liveCaption, setLiveCaption] = useState<{ speaker: string; text: string } | null>(null);
-  const [liveSpeechOn, setLiveSpeechOn] = useState(false);
-  const speechRecRef = useRef<{ stop: () => void } | null>(null);
 
   const isHostOrMod = useMemo(
     () => ['host', 'cohost', 'admin', 'owner'].includes(joinData.role),
@@ -399,6 +613,11 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
       .on(RoomEvent.TrackUnmuted, syncParticipants)
       .on(RoomEvent.ActiveSpeakersChanged, (speakers) => {
         setActiveSpeakerIds(new Set(speakers.map((s) => s.identity)));
+        const preferred =
+          speakers.find((s) => s.identity !== room.localParticipant.identity) || speakers[0];
+        if (preferred) {
+          setLastSpeakerIdentity(preferred.identity);
+        }
       })
       .on(RoomEvent.DataReceived, (payload, _p, _kind, topic) => {
         if (topic === 'media_sync') {
@@ -591,13 +810,6 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
           setNotice(`Host recalled all breakout rooms back to main in ${grace}s.`);
         } else if (type === 'recording_updated') {
           setRecordingsSignal((n) => n + 1);
-        } else if (type === 'caption_received' && data.segment) {
-          const seg = data.segment as TranscriptSegment;
-          setLiveCaption({ speaker: seg.speaker_name, text: seg.text });
-          setShowCaptionsOverlay(true);
-          setTranscriptSignal((n) => n + 1);
-        } else if (type === 'meeting_summary_ready') {
-          setSummarySignal((n) => n + 1);
         } else if (type === 'meeting_locked' && typeof data.is_locked === 'boolean') {
           setMeeting((m) => ({ ...m, is_locked: data.is_locked as boolean }));
         } else if (type === 'meeting_ended' || (type === 'meeting_room_event' && data.event === 'room_finished')) {
@@ -639,22 +851,6 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
     };
   }, [meeting.id, currentUser?.id]);
 
-  // Sync HTMLVideoElement playback when sharedMedia changes
-  useEffect(() => {
-    const el = sharedVideoRef.current;
-    if (!el || !sharedMedia || sharedMedia.media_type === 'stream') return;
-    const targetSec = (sharedMedia.position_ms || 0) / 1000;
-    if (Math.abs(el.currentTime - targetSec) > 1.8) {
-      el.currentTime = targetSec;
-    }
-    el.playbackRate = sharedMedia.playback_rate || 1;
-    if (sharedMedia.is_playing) {
-      void el.play().catch(() => {});
-    } else {
-      el.pause();
-    }
-  }, [sharedMedia]);
-
   // Poll participants & speaking requests when Participants or Breakouts drawer is open
   const loadParticipantsAndRequests = useCallback(() => {
     meetingsApi
@@ -673,73 +869,6 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
     const id = window.setInterval(loadParticipantsAndRequests, 6000);
     return () => window.clearInterval(id);
   }, [waitingStatus, loadParticipantsAndRequests]);
-
-  // Browser Web Speech API live captions toggle
-  const toggleLiveSpeech = () => {
-    if (liveSpeechOn && speechRecRef.current) {
-      speechRecRef.current.stop();
-      speechRecRef.current = null;
-      setLiveSpeechOn(false);
-      return;
-    }
-
-    const SpeechRec =
-      (window as unknown as { SpeechRecognition?: new () => unknown }).SpeechRecognition ||
-      (window as unknown as { webkitSpeechRecognition?: new () => unknown }).webkitSpeechRecognition;
-
-    if (!SpeechRec) {
-      setShowCaptionsOverlay((v) => !v);
-      setDrawer('ai');
-      return;
-    }
-
-    const rec = new SpeechRec() as {
-      continuous: boolean;
-      interimResults: boolean;
-      lang: string;
-      onresult: (ev: {
-        resultIndex: number;
-        results: ArrayLike<{ isFinal: boolean; 0: { transcript: string; confidence?: number } }>;
-      }) => void;
-      onerror: () => void;
-      onend: () => void;
-      start: () => void;
-      stop: () => void;
-    };
-    rec.continuous = true;
-    rec.interimResults = true;
-    rec.lang = 'en-US';
-    rec.onresult = (event) => {
-      for (let i = event.resultIndex; i < event.results.length; i += 1) {
-        const res = event.results[i];
-        const text = res[0]?.transcript?.trim();
-        if (!text) continue;
-        setLiveCaption({ speaker: currentUser?.display_name || 'You', text });
-        if (res.isFinal) {
-          void aiApi
-            .ingestCaption(meeting.id, {
-              text,
-              is_final: true,
-              language: 'en',
-              confidence: res[0]?.confidence,
-            })
-            .catch(() => {});
-        }
-      }
-    };
-    rec.onerror = () => setLiveSpeechOn(false);
-    rec.onend = () => setLiveSpeechOn(false);
-    rec.start();
-    speechRecRef.current = rec;
-    setLiveSpeechOn(true);
-    setShowCaptionsOverlay(true);
-  };
-
-  useEffect(() => {
-    return () => {
-      speechRecRef.current?.stop();
-    };
-  }, []);
 
   const toggleMic = async () => {
     const room = roomRef.current;
@@ -829,10 +958,11 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
 
   const handleShareMedia = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!mediaUrlInput.trim()) return;
+    const normalized = normalizeMediaUrl(mediaUrlInput);
+    if (!normalized) return;
     try {
       const session = await mediaApi.set(meeting.id, {
-        media_url: mediaUrlInput.trim(),
+        media_url: normalized,
         media_type: mediaTypeInput,
         autoplay: true,
         expected_revision: sharedMedia?.revision,
@@ -840,10 +970,29 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
       setSharedMedia(session);
       setMediaUrlInput('');
       setShowMediaPanel(false);
+      setError(null);
     } catch (err) {
-      if (err instanceof ApiError && err.status === 412) {
+      if (err instanceof ApiError && (err.status === 412 || err.status === 409)) {
         const fresh = await mediaApi.get(meeting.id).catch(() => null);
         setSharedMedia(fresh);
+        try {
+          const retried = await mediaApi.set(meeting.id, {
+            media_url: normalized,
+            media_type: mediaTypeInput,
+            autoplay: true,
+            expected_revision: fresh?.revision,
+          });
+          setSharedMedia(retried);
+          setMediaUrlInput('');
+          setShowMediaPanel(false);
+          setError(null);
+          return;
+        } catch (retryErr) {
+          setError(
+            retryErr instanceof ApiError ? retryErr.message : 'Unable to set shared media.'
+          );
+          return;
+        }
       }
       setError(err instanceof ApiError ? err.message : 'Unable to set shared media.');
     }
@@ -864,9 +1013,23 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
       });
       setSharedMedia(updated);
     } catch (err) {
-      if (err instanceof ApiError && err.status === 412) {
+      if (err instanceof ApiError && (err.status === 412 || err.status === 409)) {
         const fresh = await mediaApi.get(meeting.id).catch(() => null);
         setSharedMedia(fresh);
+        if (fresh) {
+          try {
+            const retried = await mediaApi.control(meeting.id, {
+              action,
+              position_ms: positionMs,
+              playback_rate: playbackRate,
+              expected_revision: fresh.revision,
+            });
+            setSharedMedia(retried);
+            return;
+          } catch {
+            // fall through
+          }
+        }
       }
       setError(err instanceof ApiError ? err.message : 'Media control failed.');
     }
@@ -985,6 +1148,42 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
   const pendingSpeaking = speakingRequests.filter((r) => r.status === 'pending');
   const waitingParticipants = backendParticipants.filter((p) => p.waiting_status === 'waiting');
 
+  const screenSharers = useMemo(() => {
+    return participants.filter((p) => {
+      const pub = p.getTrackPublication(Track.Source.ScreenShare);
+      const isLocal = p === roomRef.current?.localParticipant;
+      return Boolean(pub?.track && !pub.isMuted && (isLocal || pub.isSubscribed));
+    });
+  }, [participants]);
+
+  const activeScreenSharer = screenSharers[0] || null;
+  const hasStageMedia = Boolean(sharedMedia || activeScreenSharer);
+
+  const featuredParticipant = useMemo(() => {
+    if (participants.length === 0) return null;
+    if (pinnedIdentity) {
+      const pinned = participants.find((p) => p.identity === pinnedIdentity);
+      if (pinned) return pinned;
+    }
+    if (lastSpeakerIdentity) {
+      const recent = participants.find((p) => p.identity === lastSpeakerIdentity);
+      if (recent) return recent;
+    }
+    const remoteFirst = participants.find((p) => p !== roomRef.current?.localParticipant);
+    return remoteFirst || participants[0];
+  }, [participants, pinnedIdentity, lastSpeakerIdentity]);
+
+  const effectiveLayout: MeetingViewLayout =
+    hasStageMedia && viewLayout === 'gallery' ? 'spotlight' : viewLayout;
+
+  const togglePinParticipant = (identity: string) => {
+    setPinnedIdentity((prev) => {
+      if (prev === identity) return null;
+      if (viewLayout === 'gallery') setViewLayout('spotlight');
+      return identity;
+    });
+  };
+
   if (waitingStatus === 'waiting') {
     return (
       <div className="studio-bg" style={{ minHeight: '100vh', display: 'grid', placeItems: 'center', padding: 24 }}>
@@ -1040,66 +1239,345 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
   }
 
   return (
-    <div
-      style={{
-        minHeight: '100vh',
-        background: 'var(--bg-canvas)',
-        padding: 16,
-        display: 'flex',
-        flexDirection: 'column',
-      }}
-    >
-      {/* Hidden container for remote audio elements */}
+    <>
+      {/* Persistent audio container so remote audio NEVER drops when minimizing/maximizing */}
       <div ref={audioContainerRef} style={{ display: 'none' }} />
 
-      {/* Outer Rounded Frame */}
-      <div
-        style={{
-          flex: 1,
-          borderRadius: 20,
-          border: '1px solid var(--border-subtle)',
-          overflow: 'hidden',
-          display: 'flex',
-          flexDirection: 'column',
-          boxShadow: 'var(--shadow-card)',
-          background: 'var(--bg-dark-canvas)',
-        }}
-      >
-        {/* Light Top Bar */}
-        <header
+      {minimized ? (
+        <div
+          ref={miniCardRef}
+          role="dialog"
+          aria-label="Minimized active call"
           style={{
+            position: 'fixed',
+            left: miniPos.x,
+            top: miniPos.y,
+            width: 356,
+            maxWidth: 'calc(100vw - 16px)',
+            zIndex: 95,
+            borderRadius: 16,
+            background: '#121416',
+            border: '1.5px solid #D1B05A',
+            boxShadow: '0 22px 52px -12px rgba(0, 0, 0, 0.7)',
+            color: '#F5F2EA',
+            overflow: 'hidden',
             display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            padding: '12px 18px',
-            background: '#ffffff',
-            borderBottom: '1px solid var(--border-subtle)',
-            gap: 12,
-            flexWrap: 'wrap',
+            flexDirection: 'column',
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
-            <span
+          {/* Draggable Mini Header */}
+          <div
+            onPointerDown={(e) => {
+              if ((e.target as HTMLElement).closest('button')) return;
+              dragStateRef.current = {
+                dragging: true,
+                startX: e.clientX,
+                startY: e.clientY,
+                origX: miniPos.x,
+                origY: miniPos.y,
+              };
+            }}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 8,
+              padding: '9px 12px',
+              background: '#1A1C1E',
+              borderBottom: '1px solid rgba(209, 176, 90, 0.25)',
+              cursor: 'grab',
+              touchAction: 'none',
+              userSelect: 'none',
+            }}
+            title="Drag to move call window"
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+              <span
+                style={{
+                  width: 8,
+                  height: 8,
+                  borderRadius: 9999,
+                  background: '#EF4444',
+                  flexShrink: 0,
+                }}
+              />
+              <span
+                style={{
+                  fontSize: 11.5,
+                  fontWeight: 700,
+                  color: '#D1B05A',
+                  fontVariantNumeric: 'tabular-nums',
+                  flexShrink: 0,
+                }}
+              >
+                {formattedTimer}
+              </span>
+              <span
+                style={{
+                  fontSize: 12.5,
+                  fontWeight: 600,
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                {meeting.title}
+              </span>
+            </div>
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+              {onMaximize && (
+                <button
+                  type="button"
+                  onClick={onMaximize}
+                  title="Maximize call"
+                  aria-label="Maximize call"
+                  style={{
+                    ...tinySquareBtn,
+                    background: 'rgba(209, 176, 90, 0.2)',
+                    color: '#EECB72',
+                  }}
+                >
+                  <Maximize2 size={13} />
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => void performLeave()}
+                title="Disconnect call"
+                aria-label="Disconnect call"
+                style={{
+                  ...tinySquareBtn,
+                  background: '#BA1A1A',
+                  color: '#FFFFFF',
+                }}
+              >
+                <PhoneOff size={13} />
+              </button>
+            </div>
+          </div>
+
+          {/* Screen Share + People visible inside Minimized Floating Window */}
+          <div style={{ padding: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
+            {activeScreenSharer && (
+              <ScreenShareTile
+                participant={activeScreenSharer}
+                isLocal={activeScreenSharer === roomRef.current?.localParticipant}
+                mini
+              />
+            )}
+
+            {sharedMedia && (
+              <SharedMediaPlayer
+                session={sharedMedia}
+                canControl={canControlMedia}
+                isHostOrMod={isHostOrMod}
+                compact
+                onControl={(action, pos, rate) =>
+                  void handleMediaControl(action, pos, rate)
+                }
+                onClear={() => void handleClearMedia()}
+              />
+            )}
+
+            {/* People strip inside mini widget */}
+            <div
               style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 6,
-                padding: '5px 10px',
-                borderRadius: 9999,
-                background: '#FEF2F2',
-                color: '#B91C1C',
-                fontSize: 12.5,
-                fontWeight: 600,
-                fontVariantNumeric: 'tabular-nums',
+                display: 'flex',
+                gap: 8,
+                overflowX: 'auto',
+                paddingBottom: 2,
               }}
             >
-              <span style={{ width: 7, height: 7, borderRadius: 9999, background: '#EF4444' }} />
-              {formattedTimer}
-            </span>
+              {participants.length === 0 ? (
+                <div style={{ fontSize: 12, color: '#D0C5B2', padding: '6px 4px' }}>
+                  Connecting call audio &amp; people…
+                </div>
+              ) : (
+                participants.map((p) => (
+                  <ParticipantTile
+                    key={p.identity}
+                    participant={p}
+                    isSpeaking={activeSpeakerIds.has(p.identity)}
+                    isLocal={p === roomRef.current?.localParticipant}
+                    compact
+                  />
+                ))
+              )}
+            </div>
+          </div>
 
-            <div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <h1 style={{ margin: 0, fontSize: 15, fontWeight: 700, color: 'var(--text-primary)' }}>
+          {/* Mini Bottom Action Strip */}
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 6,
+              padding: '8px 12px',
+              background: '#1A1C1E',
+              borderTop: '1px solid rgba(255,255,255,0.08)',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <button
+                type="button"
+                onClick={() => void toggleMic()}
+                aria-label={micEnabled ? 'Mute microphone' : 'Unmute microphone'}
+                style={{
+                  ...tinySquareBtn,
+                  width: 30,
+                  height: 30,
+                  borderRadius: 9999,
+                  background: micEnabled ? 'rgba(255,255,255,0.12)' : '#B91C1C',
+                }}
+              >
+                {micEnabled ? <Mic size={14} /> : <MicOff size={14} />}
+              </button>
+              <button
+                type="button"
+                onClick={() => void toggleCam()}
+                aria-label={camEnabled ? 'Turn camera off' : 'Turn camera on'}
+                style={{
+                  ...tinySquareBtn,
+                  width: 30,
+                  height: 30,
+                  borderRadius: 9999,
+                  background: camEnabled ? 'rgba(255,255,255,0.12)' : '#B91C1C',
+                }}
+              >
+                {camEnabled ? <Video size={14} /> : <VideoOff size={14} />}
+              </button>
+              <button
+                type="button"
+                onClick={() => void startOrStopScreenShare()}
+                aria-label={screenEnabled ? 'Stop screen share' : 'Start screen share'}
+                style={{
+                  ...tinySquareBtn,
+                  width: 30,
+                  height: 30,
+                  borderRadius: 9999,
+                  background: screenEnabled ? '#D1B05A' : 'rgba(255,255,255,0.12)',
+                  color: screenEnabled ? '#0C181F' : '#FFFFFF',
+                }}
+              >
+                <MonitorUp size={14} />
+              </button>
+            </div>
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              {onMaximize && (
+                <button
+                  type="button"
+                  onClick={onMaximize}
+                  style={{
+                    border: 'none',
+                    borderRadius: 9999,
+                    padding: '5px 11px',
+                    background: '#D1B05A',
+                    color: '#0C181F',
+                    fontSize: 11.5,
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 4,
+                  }}
+                >
+                  <Maximize2 size={12} /> Maximize
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => void performLeave()}
+                style={{
+                  border: 'none',
+                  borderRadius: 9999,
+                  padding: '5px 11px',
+                  background: '#BA1A1A',
+                  color: '#FFFFFF',
+                  fontSize: 11.5,
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                }}
+              >
+                Disconnect
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : (
+        <div
+          style={{
+            minHeight: '100vh',
+            background: 'var(--bg-canvas)',
+            padding: 16,
+            display: 'flex',
+            flexDirection: 'column',
+          }}
+        >
+          {/* Outer Rounded Frame */}
+          <div
+            style={{
+              flex: 1,
+              borderRadius: 20,
+              border: '1px solid var(--border-subtle)',
+              overflow: 'hidden',
+              display: 'flex',
+              flexDirection: 'column',
+              boxShadow: 'var(--shadow-card)',
+              background: 'var(--bg-dark-canvas)',
+            }}
+          >
+            {/* Light Top Bar */}
+            <header
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                padding: '12px 18px',
+                background: '#ffffff',
+                borderBottom: '1px solid var(--border-subtle)',
+                gap: 12,
+                flexWrap: 'wrap',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+                {onMinimize && (
+                  <button
+                    type="button"
+                    className="pill-btn"
+                    onClick={onMinimize}
+                    title="Minimize call window and return to Home"
+                    aria-label="Back to Home"
+                    style={{ fontWeight: 600, padding: '6px 12px' }}
+                  >
+                    <ArrowLeft size={14} />
+                    <span>Back to Home</span>
+                  </button>
+                )}
+
+                <span
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 6,
+                    padding: '5px 10px',
+                    borderRadius: 9999,
+                    background: '#FEF2F2',
+                    color: '#B91C1C',
+                    fontSize: 12.5,
+                    fontWeight: 600,
+                    fontVariantNumeric: 'tabular-nums',
+                  }}
+                >
+                  <span style={{ width: 7, height: 7, borderRadius: 9999, background: '#EF4444' }} />
+                  {formattedTimer}
+                </span>
+
+                <div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <h1 style={{ margin: 0, fontSize: 15, fontWeight: 700, color: 'var(--text-primary)' }}>
                   {meeting.title}
                 </h1>
                 {activeRoomTarget.breakout && (
@@ -1141,7 +1619,53 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
             </div>
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            {/* Adjustable View Switcher (Gallery / Speaker Spotlight / Side Strip) */}
+            <div
+              role="group"
+              aria-label="Adjust meeting view layout"
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                padding: 3,
+                borderRadius: 9999,
+                background: '#F3F3F6',
+                border: '1px solid var(--border-subtle)',
+                gap: 2,
+              }}
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  setViewLayout('gallery');
+                  setPinnedIdentity(null);
+                }}
+                className={`pill-btn ${viewLayout === 'gallery' ? 'pill-btn-primary' : ''}`}
+                style={{ padding: '4px 9px', fontSize: 11.5, border: 'none' }}
+                title="Gallery grid view"
+              >
+                <LayoutGrid size={13} /> Gallery
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewLayout('spotlight')}
+                className={`pill-btn ${viewLayout === 'spotlight' ? 'pill-btn-primary' : ''}`}
+                style={{ padding: '4px 9px', fontSize: 11.5, border: 'none' }}
+                title="Speaker spotlight view"
+              >
+                <Focus size={13} /> Spotlight
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewLayout('sidebar')}
+                className={`pill-btn ${viewLayout === 'sidebar' ? 'pill-btn-primary' : ''}`}
+                style={{ padding: '4px 9px', fontSize: 11.5, border: 'none' }}
+                title="Side participant strip view"
+              >
+                <Columns2 size={13} /> Sidebar
+              </button>
+            </div>
+
             <button
               type="button"
               onClick={() => setDrawer((d) => (d === 'chat' ? null : 'chat'))}
@@ -1174,12 +1698,12 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
               type="button"
               onClick={() =>
                 setDrawer((d) =>
-                  d && ['polls', 'breakouts', 'recordings', 'ai'].includes(d) ? null : 'polls'
+                  d && ['polls', 'breakouts', 'recordings'].includes(d) ? null : 'polls'
                 )
               }
-              className={`pill-btn ${drawer && ['polls', 'breakouts', 'recordings', 'ai'].includes(drawer) ? 'pill-btn-primary' : ''}`}
+              className={`pill-btn ${drawer && ['polls', 'breakouts', 'recordings'].includes(drawer) ? 'pill-btn-primary' : ''}`}
             >
-              <Sparkles size={14} /> Studio Tools
+              <SlidersHorizontal size={14} /> Studio Tools
             </button>
           </div>
         </header>
@@ -1330,110 +1854,6 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
               </div>
             )}
 
-            {/* Collaborative External Media Player */}
-            {sharedMedia && (
-              <div
-                style={{
-                  display: 'grid',
-                  gap: 8,
-                  padding: '10px 14px',
-                  borderRadius: 12,
-                  background: 'rgba(255,255,255,0.08)',
-                  color: '#ffffff',
-                  fontSize: 13,
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
-                    <Film size={16} style={{ color: 'var(--speaker-ring)', flexShrink: 0 }} />
-                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                      {sharedMedia.title || sharedMedia.media_url} ({sharedMedia.playback_rate}x)
-                    </span>
-                  </div>
-                  {canControlMedia && (
-                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void handleMediaControl(
-                            'seek',
-                            Math.max(0, (sharedMedia.position_ms || 0) - 10000)
-                          )
-                        }
-                        className="pill-btn"
-                        style={{ padding: '4px 8px', fontSize: 11.5 }}
-                        aria-label="Seek backward 10 seconds"
-                      >
-                        <SkipBack size={12} /> -10s
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void handleMediaControl(sharedMedia.is_playing ? 'pause' : 'play')
-                        }
-                        className="pill-btn"
-                        style={{ padding: '4px 10px', fontSize: 12 }}
-                      >
-                        {sharedMedia.is_playing ? <Pause size={12} /> : <Play size={12} />}
-                        {sharedMedia.is_playing ? 'Pause' : 'Play'}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void handleMediaControl('seek', (sharedMedia.position_ms || 0) + 10000)
-                        }
-                        className="pill-btn"
-                        style={{ padding: '4px 8px', fontSize: 11.5 }}
-                        aria-label="Seek forward 10 seconds"
-                      >
-                        +10s <SkipForward size={12} />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void handleMediaControl(
-                            'set_rate',
-                            undefined,
-                            sharedMedia.playback_rate >= 1.5 ? 1 : 1.5
-                          )
-                        }
-                        className="pill-btn"
-                        style={{ padding: '4px 8px', fontSize: 11.5 }}
-                      >
-                        {sharedMedia.playback_rate >= 1.5 ? '1x' : '1.5x'}
-                      </button>
-                      {isHostOrMod && (
-                        <button
-                          type="button"
-                          onClick={() => void handleClearMedia()}
-                          className="pill-btn"
-                          style={{ padding: '4px 8px', fontSize: 12 }}
-                        >
-                          Close
-                        </button>
-                      )}
-                    </div>
-                  )}
-                </div>
-
-                {sharedMedia.media_type !== 'stream' && (
-                  <video
-                    ref={sharedVideoRef}
-                    src={sharedMedia.media_url}
-                    controls={false}
-                    playsInline
-                    style={{
-                      width: '100%',
-                      maxHeight: 220,
-                      borderRadius: 10,
-                      background: '#000',
-                      display: sharedMedia.media_type === 'audio' ? 'none' : 'block',
-                    }}
-                  />
-                )}
-              </div>
-            )}
-
             {!connected && participants.length === 0 ? (
               <div
                 style={{
@@ -1446,7 +1866,100 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
               >
                 Connecting to LiveKit studio room…
               </div>
+            ) : sharedMedia || activeScreenSharer || effectiveLayout !== 'gallery' ? (
+              /* Featured Stage View (Media Playing / Screen Share / Speaker Spotlight / Sidebar Strip) */
+              <div
+                style={{
+                  flex: 1,
+                  minHeight: 0,
+                  display: 'flex',
+                  flexDirection: viewLayout === 'sidebar' ? 'row' : 'column',
+                  gap: 12,
+                }}
+              >
+                {/* Big Featured Stage */}
+                <div
+                  style={{
+                    flex: 1,
+                    minWidth: 0,
+                    minHeight: 320,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 10,
+                  }}
+                >
+                  {sharedMedia && (
+                    <SharedMediaPlayer
+                      session={sharedMedia}
+                      canControl={canControlMedia}
+                      isHostOrMod={isHostOrMod}
+                      onControl={(action, pos, rate) =>
+                        void handleMediaControl(action, pos, rate)
+                      }
+                      onClear={() => void handleClearMedia()}
+                    />
+                  )}
+
+                  {activeScreenSharer && (
+                    <ScreenShareTile
+                      participant={activeScreenSharer}
+                      isLocal={activeScreenSharer === roomRef.current?.localParticipant}
+                    />
+                  )}
+
+                  {!sharedMedia && !activeScreenSharer && featuredParticipant && (
+                    <ParticipantTile
+                      participant={featuredParticipant}
+                      isSpeaking={activeSpeakerIds.has(featuredParticipant.identity)}
+                      isLocal={featuredParticipant === roomRef.current?.localParticipant}
+                      isPinned={pinnedIdentity === featuredParticipant.identity}
+                      onClick={() => togglePinParticipant(featuredParticipant.identity)}
+                    />
+                  )}
+                </div>
+
+                {/* Compact Small Participant Cards Strip */}
+                {(sharedMedia || activeScreenSharer || participants.length > 1) && (
+                  <div
+                    style={
+                      viewLayout === 'sidebar'
+                        ? {
+                            width: 190,
+                            flexShrink: 0,
+                            overflowY: 'auto',
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: 10,
+                          }
+                        : {
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: 10,
+                            overflowX: 'auto',
+                            flexShrink: 0,
+                            paddingBottom: 2,
+                          }
+                    }
+                  >
+                    {(sharedMedia || activeScreenSharer
+                      ? participants
+                      : participants.filter((p) => p !== featuredParticipant)
+                    ).map((p) => (
+                      <ParticipantTile
+                        key={p.identity}
+                        participant={p}
+                        isSpeaking={activeSpeakerIds.has(p.identity)}
+                        isLocal={p === roomRef.current?.localParticipant}
+                        compact
+                        isPinned={pinnedIdentity === p.identity}
+                        onClick={() => togglePinParticipant(p.identity)}
+                      />
+                    ))}
+                  </div>
+                )}
+              </div>
             ) : (
+              /* Equal Gallery Grid View */
               <div
                 style={{
                   flex: 1,
@@ -1461,32 +1974,10 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
                     participant={p}
                     isSpeaking={activeSpeakerIds.has(p.identity)}
                     isLocal={p === roomRef.current?.localParticipant}
+                    isPinned={pinnedIdentity === p.identity}
+                    onClick={() => togglePinParticipant(p.identity)}
                   />
                 ))}
-              </div>
-            )}
-
-            {/* Live AI Caption Overlay */}
-            {showCaptionsOverlay && liveCaption && (
-              <div
-                style={{
-                  position: 'absolute',
-                  left: '50%',
-                  bottom: 78,
-                  transform: 'translateX(-50%)',
-                  maxWidth: '82%',
-                  padding: '8px 14px',
-                  borderRadius: 12,
-                  background: 'rgba(11, 16, 13, 0.82)',
-                  border: '1px solid rgba(255,255,255,0.12)',
-                  color: '#ffffff',
-                  fontSize: 13,
-                  textAlign: 'center',
-                  zIndex: 8,
-                }}
-              >
-                <strong style={{ color: 'var(--speaker-ring)' }}>{liveCaption.speaker}: </strong>
-                {liveCaption.text}
               </div>
             )}
 
@@ -1631,7 +2122,7 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
                         gap: 8,
                       }}
                     >
-                      <div style={{ fontSize: 12.5, fontWeight: 700 }}>Sync External Media</div>
+                      <div style={{ fontSize: 12.5, fontWeight: 700 }}>Play Video / Media Link</div>
                       <select
                         value={mediaTypeInput}
                         onChange={(e) => setMediaTypeInput(e.target.value as MediaType)}
@@ -1642,16 +2133,16 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
                           fontSize: 12.5,
                         }}
                       >
-                        <option value="video">Video</option>
+                        <option value="video">Any Video Link / MP4</option>
+                        <option value="stream">Web Embed / Live Stream</option>
                         <option value="audio">Audio</option>
-                        <option value="stream">External Stream Link</option>
                       </select>
                       <input
-                        type="url"
+                        type="text"
                         required
                         value={mediaUrlInput}
                         onChange={(e) => setMediaUrlInput(e.target.value)}
-                        placeholder="https://..."
+                        placeholder="YouTube, Vimeo, MP4, or any video URL"
                         style={{
                           padding: '7px 10px',
                           borderRadius: 8,
@@ -1660,26 +2151,12 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
                         }}
                       />
                       <button type="submit" className="pill-btn pill-btn-primary" style={{ justifyContent: 'center' }}>
-                        Share Playback
+                        Play for Everyone
                       </button>
                     </form>
                   )}
                 </div>
               )}
-
-              <button
-                type="button"
-                className="icon-circle-btn"
-                onClick={toggleLiveSpeech}
-                aria-label="Toggle live captions"
-                style={{
-                  background: liveSpeechOn ? 'var(--accent-green-light)' : 'var(--bg-sage-soft)',
-                  color: liveSpeechOn ? 'var(--accent-green)' : 'var(--text-primary)',
-                  borderColor: 'transparent',
-                }}
-              >
-                <Captions size={16} />
-              </button>
 
               {!isHostOrMod && !meeting.allow_participant_publish && (
                 <button
@@ -1770,7 +2247,6 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
                     ['polls', 'Polls', <BarChart2 key="po" size={13} />],
                     ['breakouts', 'Rooms', <Grid key="b" size={13} />],
                     ['recordings', 'Rec', <Radio key="r" size={13} />],
-                    ['ai', 'AI', <Sparkles key="a" size={13} />],
                   ] as const
                 ).map(([id, label, icon]) => (
                   <button
@@ -2252,22 +2728,13 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
                   onError={setError}
                 />
               )}
-
-              {drawer === 'ai' && (
-                <AiPanel
-                  meetingId={meeting.id}
-                  liveSpeechOn={liveSpeechOn}
-                  onToggleLiveSpeech={toggleLiveSpeech}
-                  refreshSignal={transcriptSignal}
-                  summarySignal={summarySignal}
-                  onError={setError}
-                />
-              )}
             </aside>
           )}
         </div>
       </div>
     </div>
+      )}
+    </>
   );
 };
 
