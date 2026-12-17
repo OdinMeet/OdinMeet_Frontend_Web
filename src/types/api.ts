@@ -1,5 +1,14 @@
 export type UserStatus = 'active' | 'away' | 'busy' | 'dnd' | 'suspended' | 'deactivated';
-export type PresenceStatus = 'online' | 'away' | 'busy' | 'dnd' | 'offline';
+export type PresenceStatus =
+  | 'free'
+  | 'grinding'
+  | 'not_available'
+  | 'bye'
+  | 'online'
+  | 'away'
+  | 'busy'
+  | 'dnd'
+  | 'offline';
 export type WorkspaceRole = 'owner' | 'admin' | 'member' | 'guest';
 export type MeetingRole = 'host' | 'cohost' | 'participant' | 'guest';
 export type MeetingType = 'instant' | 'scheduled' | 'recurring';

@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { ConversationSummary, Meeting, PresenceStatus, UserProfile } from '../types/api';
-import { getInitials } from './Avatar';
+import { getPresenceMeta } from '../lib/presence';
+import { Avatar } from './Avatar';
 import { SpatialDial, type DialPerson } from './SpatialDial';
 import { RADIAL_NAV_ITEMS, type RadialNavId, StudioHeader } from './StudioChrome';
 
@@ -28,14 +29,6 @@ interface HomeHubProps {
   onSyncCalendar: (meeting: Meeting) => void;
   onOpenSettings: () => void;
 }
-
-const PRESENCE_DOT: Record<string, string> = {
-  online: '#15803D',
-  away: '#B45309',
-  busy: '#BA1A1A',
-  dnd: '#BA1A1A',
-  offline: '#7E7666',
-};
 
 function formatMeetingEta(m: Meeting, nowMs: number): { label: string; timeText: string; urgent: boolean } {
   if (m.status === 'live') {
@@ -157,14 +150,14 @@ export const HomeHub: React.FC<HomeHubProps> = ({
   const dialPeople: DialPerson[] = useMemo(() => {
     const source = otherUsers.length > 0 ? otherUsers : [currentUser];
     return source.map((u) => {
-      const presence = presenceMap[u.id] || (u.status === 'active' ? 'online' : 'offline');
+      const presence = presenceMap[u.id] || 'bye';
       return {
         id: u.id,
         display_name: u.display_name,
         email: u.email,
         avatar_url: u.avatar_url,
         role_label: u.id === currentUser.id ? 'Studio Host' : 'Teammate',
-        online: presence !== 'offline',
+        online: presence !== 'offline' && presence !== 'bye',
         presence,
       };
     });
@@ -812,23 +805,21 @@ export const HomeHub: React.FC<HomeHubProps> = ({
                     onClick={() => onOpenChat(undefined, c.id)}
                   >
                     <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
-                      <div
-                        style={{
-                          width: 36,
-                          height: 36,
-                          borderRadius: 9999,
-                          backgroundColor: 'var(--odin-yellow)',
-                          color: 'var(--odin-ink)',
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          fontSize: 11,
-                          fontWeight: 600,
-                          flexShrink: 0,
-                        }}
-                      >
-                        {getInitials(title)}
-                      </div>
+                      {(() => {
+                        const peerUser =
+                          (c.kind === 'direct' || c.kind === 'dm') && c.dm_pair_key
+                            ? users.find((u) => u.id !== currentUser.id && c.dm_pair_key?.includes(u.id))
+                            : undefined;
+                        return (
+                          <Avatar
+                            name={peerUser?.display_name || title}
+                            avatarUrl={peerUser?.avatar_url}
+                            email={peerUser?.email}
+                            status={peerUser ? presenceMap[peerUser.id] || 'bye' : undefined}
+                            size={36}
+                          />
+                        );
+                      })()}
                       <div style={{ minWidth: 0 }}>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                           <span
@@ -998,8 +989,8 @@ export const HomeHub: React.FC<HomeHubProps> = ({
               </div>
             ) : (
               pinnedUsers.map((person) => {
-                const presence = presenceMap[person.id] || (person.status === 'active' ? 'online' : 'offline');
-                const dotColor = PRESENCE_DOT[presence] || PRESENCE_DOT.offline;
+                const presence = presenceMap[person.id] || 'bye';
+                const statusMeta = getPresenceMeta(presence);
                 return (
                   <div
                     key={person.id}
@@ -1028,38 +1019,13 @@ export const HomeHub: React.FC<HomeHubProps> = ({
                         cursor: 'pointer',
                       }}
                     >
-                      {person.avatar_url ? (
-                        <img
-                          src={person.avatar_url}
-                          alt={person.display_name}
-                          style={{
-                            width: 32,
-                            height: 32,
-                            borderRadius: 9999,
-                            objectFit: 'cover',
-                            border: '1px solid var(--km-outline-variant)',
-                            flexShrink: 0,
-                          }}
-                        />
-                      ) : (
-                        <div
-                          style={{
-                            width: 32,
-                            height: 32,
-                            borderRadius: 9999,
-                            backgroundColor: 'var(--odin-yellow)',
-                            color: 'var(--odin-ink)',
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            fontSize: 11,
-                            fontWeight: 600,
-                            flexShrink: 0,
-                          }}
-                        >
-                          {getInitials(person.display_name)}
-                        </div>
-                      )}
+                      <Avatar
+                        name={person.display_name}
+                        avatarUrl={person.avatar_url}
+                        email={person.email}
+                        status={presence}
+                        size={32}
+                      />
                       <div style={{ minWidth: 0 }}>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                           <span
@@ -1074,16 +1040,9 @@ export const HomeHub: React.FC<HomeHubProps> = ({
                           >
                             {person.display_name}
                           </span>
-                          <span
-                            style={{
-                              width: 8,
-                              height: 8,
-                              borderRadius: 9999,
-                              backgroundColor: dotColor,
-                              flexShrink: 0,
-                            }}
-                            aria-hidden="true"
-                          />
+                          <span style={{ fontSize: 12, flexShrink: 0 }} title={statusMeta.label}>
+                            {statusMeta.emoji}
+                          </span>
                         </div>
                         <p
                           style={{
@@ -1095,7 +1054,7 @@ export const HomeHub: React.FC<HomeHubProps> = ({
                             whiteSpace: 'nowrap',
                           }}
                         >
-                          {person.email}
+                          {statusMeta.label}
                         </p>
                       </div>
                     </button>
@@ -1296,38 +1255,13 @@ export const HomeHub: React.FC<HomeHubProps> = ({
                       }}
                     >
                       <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
-                        {host?.avatar_url ? (
-                          <img
-                            src={host.avatar_url}
-                            alt={hostName}
-                            style={{
-                              width: 24,
-                              height: 24,
-                              borderRadius: 9999,
-                              objectFit: 'cover',
-                              border: '1px solid var(--km-outline-variant)',
-                              flexShrink: 0,
-                            }}
-                          />
-                        ) : (
-                          <div
-                            style={{
-                              width: 24,
-                              height: 24,
-                              borderRadius: 9999,
-                              backgroundColor: 'var(--odin-yellow)',
-                              color: 'var(--odin-ink)',
-                              display: 'flex',
-                              alignItems: 'center',
-                              justifyContent: 'center',
-                              fontSize: 10,
-                              fontWeight: 600,
-                              flexShrink: 0,
-                            }}
-                          >
-                            {getInitials(hostName)}
-                          </div>
-                        )}
+                        <Avatar
+                          name={hostName}
+                          avatarUrl={host?.avatar_url}
+                          email={host?.email}
+                          status={host ? presenceMap[host.id] || 'bye' : undefined}
+                          size={24}
+                        />
                         <span
                           style={{
                             fontSize: 12,

@@ -27,6 +27,7 @@ import {
   X,
 } from 'lucide-react';
 import { ApiError, attachmentsApi, conversationsApi } from '../lib/api';
+import { formatPresenceStatus } from '../lib/presence';
 import { connectWebSocket, unwrapRealtimeEvent } from '../lib/ws';
 import type {
   BackgroundSpec,
@@ -910,13 +911,6 @@ export const ChatView: React.FC<ChatViewProps> = ({
     }
   };
 
-  const formatPresenceStatus = (status: string): string => {
-    if (status === 'online') return 'Available';
-    if (status === 'away') return 'Away';
-    if (status === 'busy' || status === 'dnd') return 'Busy';
-    return 'Offline';
-  };
-
   const renderSidebarRow = (
     summary: ConversationSummary,
     keyPrefix: string,
@@ -927,11 +921,10 @@ export const ChatView: React.FC<ChatViewProps> = ({
     const isFav = favIds.includes(c.id);
     const title = convDisplayTitle(summary);
     const peer = resolvedPeerProfile(summary);
-    const peerPresence = peer ? String(presenceMap[peer.id] || 'offline') : 'offline';
-    const isPeerOnline = peer ? peerPresence !== 'offline' : false;
+    const peerPresence = peer ? String(presenceMap[peer.id] || 'bye') : 'bye';
     const timeLabel = formatSidebarTime(c.updated_at || c.created_at);
 
-    // Never expose raw user email in chat list view; email is shown on profile avatar hover.
+    // Never expose raw user email in chat list view; email & status appear on profile avatar hover.
     const snippet =
       lastPreviewMap[c.id] ||
       (c.kind === 'meeting'
@@ -965,22 +958,14 @@ export const ChatView: React.FC<ChatViewProps> = ({
             <Users size={16} />
           </div>
         ) : (
-          <div
-            className="km-avatar-hover-wrap"
-            title={peer?.email || title}
-            onClick={(e) => e.stopPropagation()}
-          >
+          <div onClick={(e) => e.stopPropagation()} style={{ flexShrink: 0 }}>
             <Avatar
               name={title}
               avatarUrl={peer?.avatar_url}
+              email={peer?.email}
+              status={peer ? peerPresence : undefined}
               size={36}
-              online={isPeerOnline}
             />
-            {peer?.email && (
-              <span className="km-avatar-email-tip" role="tooltip">
-                {peer.email}
-              </span>
-            )}
           </div>
         )}
 
@@ -1181,14 +1166,13 @@ export const ChatView: React.FC<ChatViewProps> = ({
                             }}
                             className="km-dm-picker-row"
                           >
-                            <span className="km-avatar-hover-wrap" title={u.email}>
-                              <Avatar
-                                name={u.display_name}
-                                avatarUrl={u.avatar_url}
-                                size={24}
-                                online={presenceMap[u.id] !== 'offline'}
-                              />
-                            </span>
+                            <Avatar
+                              name={u.display_name}
+                              avatarUrl={u.avatar_url}
+                              email={u.email}
+                              status={presenceMap[u.id] || 'bye'}
+                              size={24}
+                            />
                             <span
                               style={{
                                 overflow: 'hidden',
@@ -1280,36 +1264,17 @@ export const ChatView: React.FC<ChatViewProps> = ({
                         <Users size={18} />
                       </div>
                     ) : (
-                      <div
-                        className="km-avatar-hover-wrap bottom-tip"
-                        title={activePeerProfile?.email || headerTitle}
-                      >
-                        <Avatar
-                          name={headerTitle}
-                          avatarUrl={activePeerProfile?.avatar_url}
-                          size={40}
-                          online={Boolean(
-                            activePeerProfile &&
-                              presenceMap[activePeerProfile.id] !== 'offline'
-                          )}
-                        />
-                        {activePeerProfile?.email && (
-                          <span className="km-avatar-email-tip" role="tooltip">
-                            {activePeerProfile.email}
-                          </span>
-                        )}
-                      </div>
+                      <Avatar
+                        name={headerTitle}
+                        avatarUrl={activePeerProfile?.avatar_url}
+                        email={activePeerProfile?.email}
+                        status={activePeerProfile ? activePeerPresence || 'bye' : undefined}
+                        size={40}
+                      />
                     )}
                     <div className="km-chat-head-info">
                       <div className="km-chat-head-title-row">
                         <h2 className="km-chat-head-title">{headerTitle}</h2>
-                        {activePeerProfile &&
-                          presenceMap[activePeerProfile.id] !== 'offline' && (
-                            <span
-                              className="km-chat-presence-dot"
-                              title={formatPresenceStatus(activePeerPresence || 'online')}
-                            />
-                          )}
                         <button
                           type="button"
                           onClick={() => activeId && toggleFavourite(activeId)}

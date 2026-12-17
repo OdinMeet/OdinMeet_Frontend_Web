@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { RotateCcw, RotateCw } from 'lucide-react';
-import { Avatar, getInitials } from './Avatar';
+import { resolveAvatarUrl } from '../lib/api';
+import { getPresenceMeta } from '../lib/presence';
+import { Avatar, ProfileHoverTrigger, getAvatarColor, getInitials } from './Avatar';
 import { detentAudio } from '../lib/audio';
 
 export interface DialPerson {
@@ -23,14 +25,6 @@ interface SpatialDialProps {
   onOpenSearch?: () => void;
   onAngleChange?: (angleDeg: number) => void;
 }
-
-const PRESENCE_DOT_COLOR: Record<string, string> = {
-  online: '#15803D',
-  away: '#B45309',
-  busy: '#BA1A1A',
-  dnd: '#BA1A1A',
-  offline: '#7E7666',
-};
 
 export const SpatialDial: React.FC<SpatialDialProps> = ({
   people,
@@ -386,9 +380,10 @@ export const SpatialDial: React.FC<SpatialDialProps> = ({
               zIndex = 23;
             }
 
-            const dotColor =
-              PRESENCE_DOT_COLOR[person.presence || (person.online ? 'online' : 'offline')] ||
-              PRESENCE_DOT_COLOR.offline;
+            const resolvedSrc = resolveAvatarUrl(person.avatar_url);
+            const presenceEmoji = getPresenceMeta(
+              person.presence || (person.online ? 'free' : 'bye')
+            ).emoji;
 
             return (
               <div
@@ -402,61 +397,64 @@ export const SpatialDial: React.FC<SpatialDialProps> = ({
                   pointerEvents: opacity < 0.18 ? 'none' : 'auto',
                 }}
               >
-                <button
-                  type="button"
-                  aria-label={`Chat with ${person.display_name}`}
-                  className="km-wheel-avatar-btn"
-                  onPointerEnter={(e) => {
-                    if (e.pointerType !== 'touch') {
-                      setHoveredId(person.id);
-                    }
-                    const deg = Math.round(((phaseDeg % 360) + 360) % 360);
-                    onInspect?.(person, deg);
-                  }}
-                  onFocus={() => {
-                    setHoveredId(person.id);
-                    const deg = Math.round(((phaseDeg % 360) + 360) % 360);
-                    onInspect?.(person, deg);
-                  }}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    detentAudio.playDetentTick(1);
-                    onSelect(person);
-                  }}
+                <ProfileHoverTrigger
+                  name={person.display_name}
+                  email={person.email}
+                  avatarUrl={resolvedSrc}
+                  status={person.presence || (person.online ? 'free' : 'bye')}
                 >
-                  <div
-                    className="km-wheel-avatar-circle"
-                    style={{
-                      width: `${heroGeo.avatarSize}px`,
-                      height: `${heroGeo.avatarSize}px`,
-                      transform: dockTransform,
-                      borderColor: isHovered || activeId === person.id ? 'var(--odin-yellow)' : undefined,
+                  <button
+                    type="button"
+                    aria-label={`Chat with ${person.display_name}`}
+                    className="km-wheel-avatar-btn"
+                    onPointerEnter={(e) => {
+                      if (e.pointerType !== 'touch') {
+                        setHoveredId(person.id);
+                      }
+                      const deg = Math.round(((phaseDeg % 360) + 360) % 360);
+                      onInspect?.(person, deg);
+                    }}
+                    onFocus={() => {
+                      setHoveredId(person.id);
+                      const deg = Math.round(((phaseDeg % 360) + 360) % 360);
+                      onInspect?.(person, deg);
+                    }}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      detentAudio.playDetentTick(1);
+                      onSelect(person);
                     }}
                   >
-                    {person.avatar_url ? (
-                      <img src={person.avatar_url} alt={person.display_name} />
-                    ) : (
-                      <span
-                        className="km-font-headline"
-                        style={{
-                          fontSize: `${heroGeo.avatarSize <= 48 ? 13 : 15}px`,
-                          fontWeight: 600,
-                          color: 'var(--km-primary)',
-                        }}
-                      >
-                        {getInitials(person.display_name)}
+                    <div
+                      className="km-wheel-avatar-circle"
+                      style={{
+                        width: `${heroGeo.avatarSize}px`,
+                        height: `${heroGeo.avatarSize}px`,
+                        transform: dockTransform,
+                        backgroundColor: resolvedSrc ? undefined : getAvatarColor(person.display_name).bg,
+                        borderColor: isHovered || activeId === person.id ? 'var(--odin-yellow)' : undefined,
+                      }}
+                    >
+                      {resolvedSrc ? (
+                        <img src={resolvedSrc} alt={person.display_name} />
+                      ) : (
+                        <span
+                          className="km-font-headline"
+                          style={{
+                            fontSize: `${heroGeo.avatarSize <= 48 ? 13 : 15}px`,
+                            fontWeight: 600,
+                            color: getAvatarColor(person.display_name).text,
+                          }}
+                        >
+                          {getInitials(person.display_name)}
+                        </span>
+                      )}
+                      <span className="km-wheel-emoji-badge" aria-hidden="true">
+                        {presenceEmoji}
                       </span>
-                    )}
-                    <span
-                      className="km-wheel-online-dot"
-                      style={{ backgroundColor: dotColor }}
-                      aria-hidden="true"
-                    />
-                  </div>
-                  <div className="km-wheel-avatar-tooltip">
-                    <span>{person.display_name}</span>
-                  </div>
-                </button>
+                    </div>
+                  </button>
+                </ProfileHoverTrigger>
               </div>
             );
           })}

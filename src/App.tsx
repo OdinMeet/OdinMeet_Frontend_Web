@@ -54,7 +54,7 @@ export default function App() {
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
   const [meetings, setMeetings] = useState<Meeting[]>([]);
   const [presenceMap, setPresenceMap] = useState<Record<string, PresenceStatus | string>>({});
-  const [myPresence, setMyPresence] = useState<PresenceStatus>('online');
+  const [myPresence, setMyPresence] = useState<PresenceStatus>('free');
 
   // Active contexts
   const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
@@ -104,6 +104,10 @@ export default function App() {
   const [selectedGroupMemberIds, setSelectedGroupMemberIds] = useState<string[]>([]);
 
   const globalWsRef = useRef<WsSubscription | null>(null);
+  const usersRef = useRef<UserProfile[]>([]);
+  const myPresenceRef = useRef<PresenceStatus>('free');
+  usersRef.current = users;
+  myPresenceRef.current = myPresence;
 
   const initialJoinCode = (() => {
     const path = window.location.pathname;
@@ -137,6 +141,30 @@ export default function App() {
     });
     const mergedUsers = Array.from(userMap.values());
     setUsers(mergedUsers);
+
+    const savedManual =
+      typeof window !== 'undefined'
+        ? (window.localStorage.getItem(`odinmeet_manual_presence_${me.id}`) as PresenceStatus | null)
+        : null;
+    const initialMyStatus: PresenceStatus = savedManual || 'free';
+    setMyPresence(initialMyStatus);
+    myPresenceRef.current = initialMyStatus;
+
+    const batchPresences = await usersApi
+      .getPresenceBatch(mergedUsers.map((u) => u.id))
+      .catch(() => []);
+    setPresenceMap((prev) => {
+      const next = { ...prev };
+      for (const p of batchPresences) {
+        next[p.user_id] = p.status;
+      }
+      next[me.id] = initialMyStatus;
+      return next;
+    });
+
+    if (savedManual) {
+      void usersApi.setMyPresence(savedManual).catch(() => {});
+    }
 
     const convMap = new Map<string, ConversationSummary>();
     convList.forEach((c) => convMap.set(c.conversation.id, c));
@@ -212,8 +240,12 @@ export default function App() {
     if (!user) return;
     const sub = connectWebSocket('/ws', {
       onOpen: () => {
-        if (users.length > 0) {
-          sub.send({ type: 'subscribe_presence', user_ids: users.map((u) => u.id) });
+        const chosen = myPresenceRef.current || 'free';
+        sub.send({ type: 'set_presence', status: chosen });
+        void usersApi.setMyPresence(chosen).catch(() => {});
+        const ids = usersRef.current.map((u) => u.id);
+        if (ids.length > 0) {
+          sub.send({ type: 'subscribe_presence', user_ids: ids });
         }
       },
       onMessage: (raw) => {
@@ -223,10 +255,16 @@ export default function App() {
 
         if (type === 'presence_changed' && typeof data.user_id === 'string') {
           const uid = data.user_id;
-          const status = String(data.status || 'online');
+          const status = String(data.status || 'free');
           setPresenceMap((prev) => ({ ...prev, [uid]: status }));
-          if (uid === user.id && ['online', 'away', 'busy', 'dnd', 'offline'].includes(status)) {
-            setMyPresence(status as PresenceStatus);
+          if (uid === user.id) {
+            const savedManual =
+              typeof window !== 'undefined'
+                ? window.localStorage.getItem(`odinmeet_manual_presence_${user.id}`)
+                : null;
+            if (!savedManual || status === savedManual) {
+              setMyPresence(status as PresenceStatus);
+            }
           }
         } else if (type === 'call_ringing') {
           const invite: CallInvite = {
@@ -276,17 +314,17 @@ export default function App() {
       sub.close();
       globalWsRef.current = null;
     };
-  }, [user, users.length]);
+  }, [user?.id]);
 
   // Keep presence subscriptions synced when teammate directory changes
   useEffect(() => {
-    if (users.length > 0) {
-      globalWsRef.current?.send({
+    if (users.length > 0 && globalWsRef.current) {
+      globalWsRef.current.send({
         type: 'subscribe_presence',
         user_ids: users.map((u) => u.id),
       });
     }
-  }, [users]);
+  }, [users, user?.id]);
 
   // Cmd/Ctrl + K global shortcut for Command Palette
   useEffect(() => {
@@ -651,12 +689,14 @@ export default function App() {
 
   const handlePresenceChange = async (status: PresenceStatus) => {
     setMyPresence(status);
+    myPresenceRef.current = status;
+    if (user && typeof window !== 'undefined') {
+      window.localStorage.setItem(`odinmeet_manual_presence_${user.id}`, status);
+      setPresenceMap((prev) => ({ ...prev, [user.id]: status }));
+    }
     globalWsRef.current?.send({ type: 'set_presence', status });
     try {
       await usersApi.setMyPresence(status);
-      if (user) {
-        setPresenceMap((prev) => ({ ...prev, [user.id]: status }));
-      }
     } catch (err) {
       setGlobalError(err instanceof ApiError ? err.message : 'Failed updating presence.');
     }
@@ -913,6 +953,7 @@ export default function App() {
           users={users}
           meetings={meetings}
           conversations={conversations}
+          presenceMap={presenceMap}
           myPresence={myPresence}
           soundEnabled={soundEnabled}
           onPresenceChange={(s) => void handlePresenceChange(s)}

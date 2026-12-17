@@ -1614,6 +1614,153 @@ html.dark .km-msg-bubble-out {
   color: #FFB4AB;
 }
 
+.km-avatar-emoji-badge {
+  position: absolute;
+  bottom: -2px;
+  right: -2px;
+  border-radius: 9999px;
+  background-color: var(--km-surface-container-lowest, #FFFFFF);
+  border: 1.5px solid var(--km-outline-variant, #D0C5B2);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+  box-shadow: 0 2px 6px rgba(12, 24, 31, 0.22);
+  user-select: none;
+  pointer-events: none;
+}
+
+.km-profile-emoji-badge {
+  position: absolute;
+  bottom: -3px;
+  right: -3px;
+  width: 19px;
+  height: 19px;
+  border-radius: 9999px;
+  background-color: var(--km-surface-container-lowest, #FFFFFF);
+  border: 1.5px solid var(--km-outline-variant, #D0C5B2);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  line-height: 1;
+  box-shadow: 0 2px 6px rgba(12, 24, 31, 0.25);
+  pointer-events: none;
+}
+
+.km-wheel-emoji-badge {
+  position: absolute;
+  bottom: 0;
+  right: 0;
+  width: 20px;
+  height: 20px;
+  border-radius: 9999px;
+  background-color: var(--km-surface-container-lowest, #FFFFFF);
+  border: 1.5px solid var(--km-outline-variant, #D0C5B2);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  line-height: 1;
+  box-shadow: 0 2px 6px rgba(12, 24, 31, 0.25);
+  pointer-events: none;
+}
+
+.km-teams-hover-card {
+  border-radius: 14px;
+  padding: 12px 13px;
+  background-color: var(--km-surface-container-lowest, #FFFFFF);
+  color: var(--km-on-surface, #1A1C1E);
+  border: 1px solid var(--km-outline-variant, #D0C5B2);
+  box-shadow: 0 18px 38px -10px rgba(12, 24, 31, 0.28);
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+html.dark .km-teams-hover-card {
+  background-color: #1A1C1E;
+  color: #F5F2EA;
+  border-color: rgba(209, 176, 90, 0.35);
+  box-shadow: 0 20px 44px -10px rgba(0, 0, 0, 0.72);
+}
+
+.km-teams-hover-top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.km-teams-hover-avatar {
+  position: relative;
+  width: 42px;
+  height: 42px;
+  border-radius: 9999px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: 'Outfit', sans-serif;
+  font-weight: 600;
+  font-size: 14px;
+  overflow: visible;
+}
+
+.km-teams-hover-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 9999px;
+  display: block;
+}
+
+.km-teams-hover-emoji {
+  position: absolute;
+  bottom: -2px;
+  right: -2px;
+  width: 18px;
+  height: 18px;
+  border-radius: 9999px;
+  background-color: var(--km-surface-container-lowest, #FFFFFF);
+  border: 1.5px solid var(--km-outline-variant, #D0C5B2);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  line-height: 1;
+}
+
+.km-teams-hover-name {
+  font-family: 'Outfit', sans-serif;
+  font-size: 13.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.km-teams-hover-status {
+  margin-top: 2px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--km-on-surface-variant, #4D4638);
+}
+
+.km-teams-hover-mail {
+  padding-top: 8px;
+  border-top: 1px solid var(--km-outline-variant, #D0C5B2);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--km-on-surface-variant, #4D4638);
+  word-break: break-all;
+}
+
 @media (hover: none) {
   .km-row-delete-btn,
   .km-star-btn {

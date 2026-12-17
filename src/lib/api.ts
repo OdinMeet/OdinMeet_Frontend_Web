@@ -77,6 +77,13 @@ export const LIVEKIT_URL =
   (import.meta.env.VITE_LIVEKIT_URL as string | undefined)?.replace(/\/+$/, '') ||
   DEFAULT_LIVEKIT_URL;
 
+export function resolveAvatarUrl(url?: string | null): string | null {
+  if (!url) return null;
+  const trimmed = url.trim();
+  if (!trimmed) return null;
+  return trimmed.startsWith('/api/') ? `${API_BASE}${trimmed}` : trimmed;
+}
+
 export class ApiError extends Error {
   status: number;
   code?: string;
@@ -609,6 +616,18 @@ export const usersApi = {
       body: JSON.stringify(payload),
     });
   },
+  uploadAvatar(file: File): Promise<UserProfile> {
+    return apiFetch<UserProfile>('/api/v1/users/me/avatar', {
+      method: 'PUT',
+      headers: { 'Content-Type': file.type || 'image/png' },
+      body: file,
+    });
+  },
+  removeAvatar(): Promise<UserProfile> {
+    return apiFetch<UserProfile>('/api/v1/users/me/avatar', {
+      method: 'DELETE',
+    });
+  },
   updateStatus(status: UserStatus): Promise<UserProfile> {
     return apiFetch<UserProfile>('/api/v1/users/me/status', {
       method: 'PATCH',
@@ -617,6 +636,11 @@ export const usersApi = {
   },
   getPresence(userId: string): Promise<PresenceState> {
     return apiFetch<PresenceState>(`/api/v1/users/${encodeURIComponent(userId)}/presence`);
+  },
+  getPresenceBatch(userIds: string[]): Promise<PresenceState[]> {
+    if (userIds.length === 0) return Promise.resolve([]);
+    const params = new URLSearchParams({ ids: userIds.slice(0, 200).join(',') });
+    return apiFetch<PresenceState[]>(`/api/v1/users/presence?${params.toString()}`);
   },
   setMyPresence(status: PresenceStatus): Promise<PresenceState> {
     return apiFetch<PresenceState>('/api/v1/users/me/presence', {

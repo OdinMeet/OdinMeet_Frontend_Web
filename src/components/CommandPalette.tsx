@@ -224,8 +224,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                 <div style={emptyHintStyle}>No matching teammates found.</div>
               ) : (
                 filteredUsers.map((u) => {
-                  const presence = presenceMap[u.id];
-                  const isOnline = presence ? presence !== 'offline' : u.status === 'active';
+                  const presence = presenceMap[u.id] || 'bye';
                   return (
                     <button
                       key={u.id}
@@ -236,7 +235,13 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                       }}
                       style={resultRowStyle}
                     >
-                      <Avatar name={u.display_name} avatarUrl={u.avatar_url} size={32} online={isOnline} />
+                      <Avatar
+                        name={u.display_name}
+                        avatarUrl={u.avatar_url}
+                        email={u.email}
+                        status={presence}
+                        size={32}
+                      />
                       <div style={{ flex: 1, textAlign: 'left', minWidth: 0 }}>
                         <div style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--text-primary)' }}>
                           {u.display_name}

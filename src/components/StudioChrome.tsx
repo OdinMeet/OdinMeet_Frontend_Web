@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import type { PresenceStatus, UserProfile } from '../types/api';
-import { getInitials } from './Avatar';
+import { resolveAvatarUrl } from '../lib/api';
+import { PRESENCE_OPTIONS, getPresenceMeta, normalizePresenceKey } from '../lib/presence';
+import { ProfileHoverTrigger, getAvatarColor, getInitials } from './Avatar';
 
 export const RADIAL_NAV_ITEMS = [
   { id: 'home', label: 'Home', icon: 'home' },
@@ -11,22 +13,6 @@ export const RADIAL_NAV_ITEMS = [
 ] as const;
 
 export type RadialNavId = (typeof RADIAL_NAV_ITEMS)[number]['id'];
-
-const PRESENCE_LABEL: Record<string, string> = {
-  online: 'Available',
-  away: 'Away',
-  busy: 'Busy',
-  dnd: 'Busy',
-  offline: 'Offline',
-};
-
-const PRESENCE_DOT: Record<string, string> = {
-  online: '#15803D',
-  away: '#B45309',
-  busy: '#BA1A1A',
-  dnd: '#BA1A1A',
-  offline: '#7E7666',
-};
 
 interface StudioHeaderProps {
   currentUser: UserProfile;
@@ -111,8 +97,14 @@ export const StudioHeader: React.FC<StudioHeaderProps> = ({
     onJoinByCode(cleaned);
   };
 
-  const myDotColor = PRESENCE_DOT[myPresence] || PRESENCE_DOT.online;
-  const myStatusLabel = PRESENCE_LABEL[myPresence] || 'Available';
+  const myStatusMeta = getPresenceMeta(myPresence);
+  const activePresenceKey = normalizePresenceKey(myPresence);
+  const [avatarFailed, setAvatarFailed] = useState(false);
+  const resolvedMyAvatar = resolveAvatarUrl(currentUser.avatar_url);
+  useEffect(() => {
+    setAvatarFailed(false);
+  }, [resolvedMyAvatar]);
+  const myAvatarPalette = getAvatarColor(currentUser.display_name);
 
   return (
     <header className="km-header">
@@ -207,32 +199,51 @@ export const StudioHeader: React.FC<StudioHeaderProps> = ({
           </span>
         </button>
 
-        <button
-          type="button"
-          title={currentUser.email ? `${currentUser.display_name} (${currentUser.email})` : currentUser.display_name}
-          aria-label="Open profile status and settings menu"
-          aria-expanded={profileMenuOpen}
-          aria-haspopup="true"
-          className="km-profile-btn"
-          onClick={(e) => {
-            e.stopPropagation();
-            setJoinPopoverOpen(false);
-            setProfileMenuOpen((v) => !v);
-          }}
+        <ProfileHoverTrigger
+          name={currentUser.display_name}
+          email={currentUser.email}
+          avatarUrl={resolvedMyAvatar && !avatarFailed ? resolvedMyAvatar : null}
+          status={myPresence}
+          disabled={profileMenuOpen}
         >
-          <div className="km-profile-avatar-wrap">
-            {currentUser.avatar_url ? (
-              <img src={currentUser.avatar_url} alt={currentUser.display_name} />
-            ) : (
-              <span>{getInitials(currentUser.display_name)}</span>
-            )}
-          </div>
-          <span
-            className="km-profile-dot"
-            style={{ backgroundColor: myDotColor }}
-            aria-hidden="true"
-          />
-        </button>
+          <button
+            type="button"
+            aria-label="Open profile status and settings menu"
+            aria-expanded={profileMenuOpen}
+            aria-haspopup="true"
+            className="km-profile-btn"
+            onClick={(e) => {
+              e.stopPropagation();
+              setJoinPopoverOpen(false);
+              setProfileMenuOpen((v) => !v);
+            }}
+          >
+            <div
+              className="km-profile-avatar-wrap"
+              style={
+                resolvedMyAvatar && !avatarFailed
+                  ? undefined
+                  : { backgroundColor: myAvatarPalette.bg, color: myAvatarPalette.text }
+              }
+            >
+              {resolvedMyAvatar && !avatarFailed ? (
+                <img
+                  src={resolvedMyAvatar}
+                  alt={currentUser.display_name}
+                  onError={() => setAvatarFailed(true)}
+                />
+              ) : (
+                <span>{getInitials(currentUser.display_name)}</span>
+              )}
+            </div>
+            <span
+              className="km-profile-emoji-badge"
+              aria-hidden="true"
+            >
+              {myStatusMeta.emoji}
+            </span>
+          </button>
+        </ProfileHoverTrigger>
 
         {profileMenuOpen && (
           <div role="menu" aria-label="Status and studio settings" className="km-profile-menu">
@@ -251,23 +262,17 @@ export const StudioHeader: React.FC<StudioHeaderProps> = ({
                 {currentUser.display_name}
               </span>
               <span style={{ fontSize: 11, color: 'var(--km-on-surface-variant)' }}>
-                {myStatusLabel}
+                {myStatusMeta.emoji} {myStatusMeta.label}
               </span>
             </div>
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: 2, marginBottom: 8 }}>
-              {(
-                [
-                  { status: 'online', label: 'Available', color: '#15803D' },
-                  { status: 'away', label: 'Away', color: '#B45309' },
-                  { status: 'busy', label: 'Busy', color: '#BA1A1A' },
-                ] as const
-              ).map((item) => (
+              {PRESENCE_OPTIONS.map((item) => (
                 <button
-                  key={item.status}
+                  key={item.key}
                   type="button"
                   onClick={() => {
-                    onPresenceChange(item.status);
+                    onPresenceChange(item.key);
                     setProfileMenuOpen(false);
                   }}
                   style={{
@@ -277,7 +282,7 @@ export const StudioHeader: React.FC<StudioHeaderProps> = ({
                     borderRadius: 6,
                     border: 'none',
                     background:
-                      myPresence === item.status ? 'var(--km-surface-container)' : 'transparent',
+                      activePresenceKey === item.key ? 'var(--km-surface-container)' : 'transparent',
                     display: 'flex',
                     alignItems: 'center',
                     gap: 8,
@@ -286,14 +291,9 @@ export const StudioHeader: React.FC<StudioHeaderProps> = ({
                     fontSize: 13,
                   }}
                 >
-                  <span
-                    style={{
-                      width: 10,
-                      height: 10,
-                      borderRadius: 9999,
-                      backgroundColor: item.color,
-                    }}
-                  />
+                  <span style={{ fontSize: 15, lineHeight: 1 }} aria-hidden="true">
+                    {item.emoji}
+                  </span>
                   <span>{item.label}</span>
                 </button>
               ))}

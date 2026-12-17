@@ -1,8 +1,9 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Bell,
   Building2,
   Calendar,
+  Camera,
   KeyRound,
   LogOut,
   Shield,
@@ -12,6 +13,8 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
+import { Avatar } from './Avatar';
+import { PRESENCE_OPTIONS, normalizePresenceKey } from '../lib/presence';
 import {
   ApiError,
   adminApi,
@@ -35,7 +38,6 @@ import type {
   PushSubscriptionRecord,
   UserProfile,
   UserSession,
-  UserStatus,
   WorkspaceInvitation,
   WorkspaceMemberDetail,
   WorkspaceRole,
@@ -80,9 +82,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   // Profile
   const [displayName, setDisplayName] = useState(user.display_name);
-  const [avatarUrl, setAvatarUrl] = useState(user.avatar_url || '');
-  const [accountStatus, setAccountStatus] = useState<UserStatus>(user.status);
   const [verifyToken, setVerifyToken] = useState('');
+  const [uploadingAvatar, setUploadingAvatar] = useState(false);
+  const avatarFileInputRef = useRef<HTMLInputElement | null>(null);
 
   // Security & Notifications
   const [currentPassword, setCurrentPassword] = useState('');
@@ -118,8 +120,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   useEffect(() => {
     setDisplayName(user.display_name);
-    setAvatarUrl(user.avatar_url || '');
-    setAccountStatus(user.status);
   }, [user]);
 
   const activeWs = workspaces.find((w) => w.workspace.id === activeWorkspaceId) || workspaces[0];
@@ -201,18 +201,55 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   if (!open) return null;
 
+  const handleAvatarFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      setErrorMsg('Please choose an image file (PNG, JPG, WebP, or GIF).');
+      e.target.value = '';
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setErrorMsg('Profile picture must be 5 MB or smaller.');
+      e.target.value = '';
+      return;
+    }
+    clearAlerts();
+    setUploadingAvatar(true);
+    try {
+      const updated = await usersApi.uploadAvatar(file);
+      onUserUpdated(updated);
+      setStatusMsg('Profile picture updated.');
+    } catch (err) {
+      setErrorMsg(err instanceof ApiError ? err.message : 'Unable to upload profile picture.');
+    } finally {
+      setUploadingAvatar(false);
+      e.target.value = '';
+    }
+  };
+
+  const handleRemoveAvatar = async () => {
+    clearAlerts();
+    setUploadingAvatar(true);
+    try {
+      const updated = await usersApi.removeAvatar();
+      onUserUpdated(updated);
+      setStatusMsg('Profile picture removed.');
+    } catch (err) {
+      setErrorMsg(err instanceof ApiError ? err.message : 'Unable to remove profile picture.');
+    } finally {
+      setUploadingAvatar(false);
+    }
+  };
+
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
     clearAlerts();
     setBusy(true);
     try {
-      let updated = await usersApi.updateMe({
+      const updated = await usersApi.updateMe({
         display_name: displayName.trim(),
-        avatar_url: avatarUrl.trim() ? avatarUrl.trim() : null,
       });
-      if (accountStatus !== updated.status) {
-        updated = await usersApi.updateStatus(accountStatus);
-      }
       onUserUpdated(updated);
       setStatusMsg('Profile saved.');
     } catch (err) {
@@ -529,6 +566,69 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
             {tab === 'profile' && (
               <>
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 16,
+                    flexWrap: 'wrap',
+                    padding: '12px 14px',
+                    borderRadius: 14,
+                    background: 'var(--bg-sage-soft)',
+                    border: '1px solid var(--border-subtle)',
+                  }}
+                >
+                  <Avatar
+                    name={displayName || user.display_name}
+                    avatarUrl={user.avatar_url}
+                    size={64}
+                  />
+                  <div style={{ flex: 1, minWidth: 180 }}>
+                    <div style={{ fontSize: 13.5, fontWeight: 700, marginBottom: 4 }}>
+                      Profile Picture
+                    </div>
+                    <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', marginBottom: 8 }}>
+                      Upload a photo from your device (PNG, JPG, WebP, GIF up to 5 MB).
+                    </div>
+                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                      <input
+                        ref={avatarFileInputRef}
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp,image/gif,image/avif"
+                        style={{ display: 'none' }}
+                        onChange={(e) => void handleAvatarFileChange(e)}
+                      />
+                      <button
+                        type="button"
+                        disabled={uploadingAvatar || busy}
+                        onClick={() => avatarFileInputRef.current?.click()}
+                        className="pill-btn pill-btn-primary"
+                        style={{ padding: '6px 12px', fontSize: 12 }}
+                      >
+                        <Camera size={13} />
+                        <span>{uploadingAvatar ? 'Uploading…' : user.avatar_url ? 'Change Photo' : 'Upload Photo'}</span>
+                      </button>
+                      {user.avatar_url && (
+                        <button
+                          type="button"
+                          disabled={uploadingAvatar || busy}
+                          onClick={() => void handleRemoveAvatar()}
+                          className="pill-btn"
+                          style={{
+                            padding: '6px 12px',
+                            fontSize: 12,
+                            color: '#BA1A1A',
+                            borderColor: 'rgba(186, 26, 26, 0.35)',
+                          }}
+                        >
+                          <Trash2 size={13} />
+                          <span>Remove</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
                 <form onSubmit={handleSaveProfile} style={{ display: 'grid', gap: 12 }}>
                   <label style={labelStyle}>
                     Display Name
@@ -541,44 +641,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     />
                   </label>
                   <label style={labelStyle}>
-                    Avatar Image URL (https)
-                    <input
-                      type="url"
-                      value={avatarUrl}
-                      onChange={(e) => setAvatarUrl(e.target.value)}
-                      placeholder="https://example.com/avatar.png"
+                    Status
+                    <select
+                      value={normalizePresenceKey(myPresence)}
+                      onChange={(e) => onPresenceChange(e.target.value as PresenceStatus)}
                       style={dialogInputStyle}
-                    />
+                    >
+                      {PRESENCE_OPTIONS.map((opt) => (
+                        <option key={opt.key} value={opt.key}>
+                          {opt.emoji} {opt.label}
+                        </option>
+                      ))}
+                    </select>
                   </label>
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-                    <label style={labelStyle}>
-                      Account Status
-                      <select
-                        value={accountStatus}
-                        onChange={(e) => setAccountStatus(e.target.value as UserStatus)}
-                        style={dialogInputStyle}
-                      >
-                        <option value="active">Active</option>
-                        <option value="away">Away</option>
-                        <option value="busy">Busy</option>
-                        <option value="dnd">Do Not Disturb</option>
-                      </select>
-                    </label>
-                    <label style={labelStyle}>
-                      Live Presence
-                      <select
-                        value={myPresence}
-                        onChange={(e) => onPresenceChange(e.target.value as PresenceStatus)}
-                        style={dialogInputStyle}
-                      >
-                        <option value="online">Online</option>
-                        <option value="away">Away</option>
-                        <option value="busy">Busy</option>
-                        <option value="dnd">DND</option>
-                        <option value="offline">Appear Offline</option>
-                      </select>
-                    </label>
-                  </div>
 
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 4 }}>
                     <button

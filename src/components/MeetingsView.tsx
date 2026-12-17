@@ -28,6 +28,7 @@ interface MeetingsViewProps {
   users: UserProfile[];
   meetings: Meeting[];
   conversations: ConversationSummary[];
+  presenceMap?: Record<string, PresenceStatus | string>;
   myPresence: PresenceStatus;
   soundEnabled: boolean;
   onPresenceChange: (status: PresenceStatus) => void;
@@ -124,6 +125,7 @@ export const MeetingsView: React.FC<MeetingsViewProps> = ({
   users,
   meetings,
   conversations,
+  presenceMap = {},
   myPresence,
   soundEnabled,
   onPresenceChange,
@@ -308,19 +310,15 @@ export const MeetingsView: React.FC<MeetingsViewProps> = ({
               {samplePeers.slice(0, 3).map((peer) => (
                 <div
                   key={peer.id}
-                  className="km-avatar-stack-item km-avatar-hover-wrap bottom-tip"
-                  title={peer.email}
+                  className="km-avatar-stack-item"
                 >
                   <Avatar
                     name={peer.display_name}
                     avatarUrl={peer.avatar_url}
+                    email={peer.email}
+                    status={presenceMap[peer.id] || 'bye'}
                     size={24}
                   />
-                  {peer.email && (
-                    <span className="km-avatar-email-tip" role="tooltip">
-                      {peer.email}
-                    </span>
-                  )}
                 </div>
               ))}
             </div>
