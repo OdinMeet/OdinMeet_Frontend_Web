@@ -6,7 +6,6 @@ import {
   Check,
   Clock,
   Edit3,
-  FileText,
   Image as ImageIcon,
   MonitorUp,
   Paperclip,
@@ -42,6 +41,12 @@ import type {
   UserProfile,
 } from '../types/api';
 import { Avatar } from './Avatar';
+import {
+  AttachmentItemView,
+  AttachmentLightboxModal,
+  type PreviewLightboxTarget,
+} from './AttachmentPreview';
+import { GiphyPicker } from './GiphyPicker';
 import { FlyoutRadialRail, RadialNavId, StudioHeader } from './StudioChrome';
 
 interface ChatViewProps {
@@ -103,12 +108,6 @@ const WALLPAPER_PRESETS: Array<{ id: string; label: string; css: string; spec: B
 
 const QUICK_EMOJIS = ['👍', '❤️', '😂', '🎉', '🔥', '👏', '✅', '🚀'];
 
-const STUDIO_GIFS = [
-  { label: 'Applause', url: 'https://media.giphy.com/media/l0MYt5jPR6QX5pnqM/giphy.gif' },
-  { label: 'Thumbs Up', url: 'https://media.giphy.com/media/111ebonMs90YLu/giphy.gif' },
-  { label: 'Celebrate', url: 'https://media.giphy.com/media/g9582DNuQppxC/giphy.gif' },
-  { label: 'Mind Blown', url: 'https://media.giphy.com/media/xT0xeJpnrWC4XWblEk/giphy.gif' },
-];
 
 function sortMessagesChronological(list: ChatMessage[]): ChatMessage[] {
   return [...list].sort(
@@ -237,6 +236,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
   const [showGifPicker, setShowGifPicker] = useState(false);
   const [selectedGif, setSelectedGif] = useState<string | null>(null);
+  const [lightboxTarget, setLightboxTarget] = useState<PreviewLightboxTarget | null>(null);
   const [showBgPicker, setShowBgPicker] = useState(false);
   const [bgScope, setBgScope] = useState<'conversation' | 'personal'>('conversation');
   const [customImageUrl, setCustomImageUrl] = useState('');
@@ -1976,34 +1976,12 @@ export const ChatView: React.FC<ChatViewProps> = ({
                                 {m.attachments && m.attachments.length > 0 && (
                                   <div style={{ display: 'grid', gap: 6, marginTop: 4 }}>
                                     {m.attachments.map((att) => (
-                                      <button
+                                      <AttachmentItemView
                                         key={att.id}
-                                        type="button"
-                                        className="km-attachment-card"
-                                        onClick={() =>
-                                          void handleDownloadAttachment(
-                                            att.id,
-                                            att.file_name
-                                          )
-                                        }
-                                      >
-                                        <span className="km-attachment-card-left">
-                                          <FileText
-                                            size={15}
-                                            style={{ color: 'var(--odin-yellow)', flexShrink: 0 }}
-                                          />
-                                          <span
-                                            style={{
-                                              overflow: 'hidden',
-                                              textOverflow: 'ellipsis',
-                                              whiteSpace: 'nowrap',
-                                            }}
-                                          >
-                                            {att.file_name}
-                                          </span>
-                                        </span>
-                                        <span className="km-attachment-open">Open</span>
-                                      </button>
+                                        attachment={att}
+                                        onPreview={setLightboxTarget}
+                                        onDownload={handleDownloadAttachment}
+                                      />
                                     ))}
                                   </div>
                                 )}
@@ -2226,22 +2204,12 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
             {showGifPicker && (
               <div className="km-composer-tray">
-                {STUDIO_GIFS.map((g) => (
-                  <button
-                    key={g.label}
-                    type="button"
-                    onClick={() => {
-                      setSelectedGif(g.url);
-                      setShowGifPicker(false);
-                    }}
-                    className="km-composer-gif-card"
-                  >
-                    <img src={g.url} alt={g.label} />
-                    <div style={{ fontSize: 10.5, padding: '3px 4px', textAlign: 'center' }}>
-                      {g.label}
-                    </div>
-                  </button>
-                ))}
+                <GiphyPicker
+                  onSelect={(url) => {
+                    setSelectedGif(url);
+                    setShowGifPicker(false);
+                  }}
+                />
               </div>
             )}
 
@@ -2416,6 +2384,11 @@ export const ChatView: React.FC<ChatViewProps> = ({
           </div>
         </div>
       )}
+      <AttachmentLightboxModal
+        target={lightboxTarget}
+        onClose={() => setLightboxTarget(null)}
+        onDownload={handleDownloadAttachment}
+      />
     </div>
   );
 };

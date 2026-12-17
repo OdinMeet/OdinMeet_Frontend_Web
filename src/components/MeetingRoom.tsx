@@ -5,7 +5,6 @@ import {
   Check,
   Columns2,
   Copy,
-  Download,
   Film,
   Focus,
   Grid,
@@ -73,19 +72,19 @@ import type {
   UserProfile,
 } from '../types/api';
 import { Avatar } from './Avatar';
+import {
+  AttachmentItemView,
+  AttachmentLightboxModal,
+  type PreviewLightboxTarget,
+} from './AttachmentPreview';
 import { BreakoutsPanel, PollsPanel, RecordingsPanel } from './MeetingPanels';
+import { GiphyPicker } from './GiphyPicker';
 import { SharedMediaPlayer, normalizeMediaUrl } from './SharedMediaPlayer';
 
 type DrawerTab = 'chat' | 'participants' | 'polls' | 'breakouts' | 'recordings';
 type MeetingViewLayout = 'gallery' | 'spotlight' | 'sidebar';
 
 const MEETING_QUICK_EMOJIS = ['👍', '❤️', '😂', '🎉', '🔥', '👏', '✅', '🚀'];
-const MEETING_GIFS = [
-  { label: 'Applause', url: 'https://media.giphy.com/media/l0MYt5jPR6QX5pnqM/giphy.gif' },
-  { label: 'Thumbs Up', url: 'https://media.giphy.com/media/111ebonMs90YLu/giphy.gif' },
-  { label: 'Celebrate', url: 'https://media.giphy.com/media/g9582DNuQppxC/giphy.gif' },
-  { label: 'Mind Blown', url: 'https://media.giphy.com/media/xT0xeJpnrWC4XWblEk/giphy.gif' },
-];
 
 interface MeetingChatItem {
   id: string;
@@ -574,6 +573,7 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
   const [chatShowEmoji, setChatShowEmoji] = useState(false);
   const [chatShowGif, setChatShowGif] = useState(false);
   const [chatSelectedGif, setChatSelectedGif] = useState<string | null>(null);
+  const [chatLightboxTarget, setChatLightboxTarget] = useState<PreviewLightboxTarget | null>(null);
   const [chatPendingAtts, setChatPendingAtts] = useState<Array<{ id: string; name: string }>>([]);
   const [chatUploading, setChatUploading] = useState(false);
   const [chatSending, setChatSending] = useState(false);
@@ -2895,37 +2895,14 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
                                   {m.attachments && m.attachments.length > 0 && (
                                     <div style={{ display: 'grid', gap: 6, marginTop: 6 }}>
                                       {m.attachments.map((att) => (
-                                        <button
+                                        <AttachmentItemView
                                           key={att.id}
-                                          type="button"
-                                          onClick={() =>
-                                            void handleChatDownloadAtt(att.id, att.file_name)
-                                          }
-                                          style={{
-                                            display: 'flex',
-                                            alignItems: 'center',
-                                            gap: 6,
-                                            padding: '5px 8px',
-                                            borderRadius: 8,
-                                            border: '1px solid rgba(255,255,255,0.2)',
-                                            background: 'rgba(0,0,0,0.28)',
-                                            color: '#F5F2EA',
-                                            fontSize: 11.5,
-                                            cursor: 'pointer',
-                                            textAlign: 'left',
-                                          }}
-                                        >
-                                          <Download size={12} style={{ flexShrink: 0, color: '#D1B05A' }} />
-                                          <span
-                                            style={{
-                                              overflow: 'hidden',
-                                              textOverflow: 'ellipsis',
-                                              whiteSpace: 'nowrap',
-                                            }}
-                                          >
-                                            {att.file_name}
-                                          </span>
-                                        </button>
+                                          attachment={att}
+                                          darkSurface
+                                          compact
+                                          onPreview={setChatLightboxTarget}
+                                          onDownload={handleChatDownloadAtt}
+                                        />
                                       ))}
                                     </div>
                                   )}
@@ -3092,40 +3069,19 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
                   {chatShowGif && (
                     <div
                       style={{
-                        display: 'grid',
-                        gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
-                        gap: 6,
                         padding: '8px 12px',
                         borderTop: '1px solid rgba(255,255,255,0.08)',
                         background: 'rgba(255,255,255,0.04)',
                       }}
                     >
-                      {MEETING_GIFS.map((g) => (
-                        <button
-                          key={g.url}
-                          type="button"
-                          onClick={() => {
-                            setChatSelectedGif(g.url);
-                            setChatShowGif(false);
-                          }}
-                          style={{
-                            padding: 4,
-                            borderRadius: 8,
-                            border: '1px solid rgba(255,255,255,0.14)',
-                            background: 'rgba(0,0,0,0.35)',
-                            color: '#F5F2EA',
-                            cursor: 'pointer',
-                            fontSize: 10.5,
-                          }}
-                        >
-                          <img
-                            src={g.url}
-                            alt={g.label}
-                            style={{ width: '100%', height: 52, objectFit: 'cover', borderRadius: 6 }}
-                          />
-                          <div style={{ marginTop: 2 }}>{g.label}</div>
-                        </button>
-                      ))}
+                      <GiphyPicker
+                        compact
+                        darkSurface
+                        onSelect={(url) => {
+                          setChatSelectedGif(url);
+                          setChatShowGif(false);
+                        }}
+                      />
                     </div>
                   )}
 
@@ -3594,6 +3550,11 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
       </div>
     </div>
       )}
+      <AttachmentLightboxModal
+        target={chatLightboxTarget}
+        onClose={() => setChatLightboxTarget(null)}
+        onDownload={handleChatDownloadAtt}
+      />
     </>
   );
 };

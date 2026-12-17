@@ -24,6 +24,8 @@ import type {
   ConversationSummary,
   CreateMeetingRequest,
   ExternalCalendarProvider,
+  GiphyItem,
+  GiphySearchResponse,
   IngestCaptionResponse,
   InvitationCreatedResponse,
   JoinBreakoutResponse,
@@ -1451,15 +1453,70 @@ export const attachmentsApi = {
       }
     );
   },
-  downloadUrl(attachmentId: string): Promise<PresignDownloadResponse> {
+  downloadUrl(attachmentId: string, inline = false): Promise<PresignDownloadResponse> {
+    const suffix = inline ? '?inline=true' : '';
     return apiFetch<PresignDownloadResponse>(
-      `/api/v1/attachments/${encodeURIComponent(attachmentId)}/download`
+      `/api/v1/attachments/${encodeURIComponent(attachmentId)}/download${suffix}`
     );
   },
   remove(attachmentId: string): Promise<void> {
     return apiFetch<void>(`/api/v1/attachments/${encodeURIComponent(attachmentId)}`, {
       method: 'DELETE',
     });
+  },
+};
+
+export const gifsApi = {
+  async search(q = '', limit = 24): Promise<GiphySearchResponse> {
+    const trimmed = q.trim();
+    const clientKey = (import.meta.env.VITE_GIPHY_API_KEY as string | undefined)?.trim();
+    if (clientKey) {
+      const endpoint = trimmed
+        ? 'https://api.giphy.com/v1/gifs/search'
+        : 'https://api.giphy.com/v1/gifs/trending';
+      const params = new URLSearchParams({
+        api_key: clientKey,
+        limit: String(limit),
+        rating: 'pg-13',
+        lang: 'en',
+      });
+      if (trimmed) params.set('q', trimmed);
+      const res = await fetch(`${endpoint}?${params.toString()}`);
+      if (res.ok) {
+        const json = (await res.json()) as {
+          data?: Array<{
+            id: string;
+            title?: string;
+            images?: {
+              downsized?: { url?: string };
+              original?: { url?: string };
+              fixed_width?: { url?: string };
+              fixed_width_small?: { url?: string };
+            };
+          }>;
+        };
+        const items: GiphyItem[] = (json.data || [])
+          .map((g) => {
+            const gif_url =
+              g.images?.downsized?.url ||
+              g.images?.original?.url ||
+              g.images?.fixed_width?.url ||
+              '';
+            const preview_url =
+              g.images?.fixed_width_small?.url ||
+              g.images?.fixed_width?.url ||
+              gif_url;
+            if (!gif_url) return null;
+            return { id: g.id, title: g.title || 'GIF', preview_url, gif_url };
+          })
+          .filter((x): x is GiphyItem => Boolean(x));
+        return { configured: true, items };
+      }
+    }
+
+    const params = new URLSearchParams({ limit: String(limit) });
+    if (trimmed) params.set('q', trimmed);
+    return apiFetch<GiphySearchResponse>(`/api/v1/gifs?${params.toString()}`);
   },
 };
 

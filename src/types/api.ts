@@ -675,6 +675,18 @@ export interface AdminActionAck {
   revoked_sessions?: number;
 }
 
+export interface GiphyItem {
+  id: string;
+  title: string;
+  preview_url: string;
+  gif_url: string;
+}
+
+export interface GiphySearchResponse {
+  configured: boolean;
+  items: GiphyItem[];
+}
+
 export interface RealtimeEnvelope {
   id: string;
   channel: string;
