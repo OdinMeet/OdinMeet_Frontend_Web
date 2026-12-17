@@ -575,14 +575,14 @@ export const ChatView: React.FC<ChatViewProps> = ({
         size_bytes: file.size,
         conversation_id: activeId,
       });
-      await attachmentsApi.uploadToS3(presigned.upload_url, file);
+      await attachmentsApi.uploadToS3(presigned.upload_url, file, presigned.attachment.id);
       await attachmentsApi.complete(presigned.attachment.id);
       setPendingAttachments((prev) => [
         ...prev,
         { id: presigned.attachment.id, name: file.name },
       ]);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Attachment upload failed.');
+      setError(err instanceof Error ? err.message : 'Attachment upload failed.');
     } finally {
       setUploading(false);
       e.target.value = '';

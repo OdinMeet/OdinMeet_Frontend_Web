@@ -1563,9 +1563,65 @@ html.dark .km-msg-bubble-out {
   }
 }
 
+.km-meeting-msg-group {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.km-meeting-msg-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 5px;
+  border-radius: 9999px;
+  background: rgba(16, 18, 22, 0.96);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.35);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 120ms ease;
+}
+
+.km-meeting-msg-group:hover .km-meeting-msg-actions,
+.km-meeting-msg-group:focus-within .km-meeting-msg-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.km-meeting-msg-act-btn {
+  width: 24px;
+  height: 24px;
+  border-radius: 9999px;
+  border: none;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.78);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.km-meeting-msg-act-btn:hover {
+  background: rgba(255, 255, 255, 0.12);
+  color: #EECB72;
+}
+
+.km-meeting-msg-act-btn.danger:hover {
+  background: rgba(186, 26, 26, 0.25);
+  color: #FFB4AB;
+}
+
 @media (hover: none) {
   .km-row-delete-btn,
   .km-star-btn {
     opacity: 0.75;
+  }
+
+  .km-meeting-msg-actions {
+    opacity: 0.9;
+    pointer-events: auto;
   }
 }

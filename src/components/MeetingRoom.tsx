@@ -5,6 +5,7 @@ import {
   Check,
   Columns2,
   Copy,
+  Download,
   Film,
   Focus,
   Grid,
@@ -17,13 +18,18 @@ import {
   Mic,
   MicOff,
   MonitorUp,
+  Paperclip,
+  Pencil,
   PhoneOff,
   Pin,
   Radio,
+  Reply,
   RotateCcw,
   Send,
   ShieldAlert,
   SlidersHorizontal,
+  Smile,
+  Trash2,
   Unlock,
   UserMinus,
   Users,
@@ -46,6 +52,7 @@ import {
 import {
   ApiError,
   LIVEKIT_URL,
+  attachmentsApi,
   breakoutsApi,
   conversationsApi,
   mediaApi,
@@ -53,6 +60,7 @@ import {
 } from '../lib/api';
 import { connectWebSocket, unwrapRealtimeEvent, type WsSubscription } from '../lib/ws';
 import type {
+  Attachment,
   BreakoutRoom,
   ChatMessage,
   JoinMeetingResponse,
@@ -60,6 +68,7 @@ import type {
   MediaType,
   MeetingParticipant,
   MeetingRole,
+  MessageReaction,
   SpeakingRequest,
   UserProfile,
 } from '../types/api';
@@ -70,10 +79,26 @@ import { SharedMediaPlayer, normalizeMediaUrl } from './SharedMediaPlayer';
 type DrawerTab = 'chat' | 'participants' | 'polls' | 'breakouts' | 'recordings';
 type MeetingViewLayout = 'gallery' | 'spotlight' | 'sidebar';
 
+const MEETING_QUICK_EMOJIS = ['👍', '❤️', '😂', '🎉', '🔥', '👏', '✅', '🚀'];
+const MEETING_GIFS = [
+  { label: 'Applause', url: 'https://media.giphy.com/media/l0MYt5jPR6QX5pnqM/giphy.gif' },
+  { label: 'Thumbs Up', url: 'https://media.giphy.com/media/111ebonMs90YLu/giphy.gif' },
+  { label: 'Celebrate', url: 'https://media.giphy.com/media/g9582DNuQppxC/giphy.gif' },
+  { label: 'Mind Blown', url: 'https://media.giphy.com/media/xT0xeJpnrWC4XWblEk/giphy.gif' },
+];
+
 interface MeetingChatItem {
   id: string;
+  sender_id?: string;
   sender_name: string;
   body: string;
+  message_type?: 'text' | 'gif' | 'file' | 'system';
+  reply_to_id?: string | null;
+  metadata?: Record<string, unknown>;
+  attachments?: Attachment[];
+  reactions?: MessageReaction[];
+  edited_at?: string | null;
+  created_at?: string;
   timestamp: string;
   is_mine?: boolean;
 }
@@ -542,6 +567,18 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
   const [meetingConvId, setMeetingConvId] = useState<string | null>(null);
   const [chatMessages, setChatMessages] = useState<MeetingChatItem[]>([]);
   const [chatDraft, setChatDraft] = useState('');
+  const [chatReplyTo, setChatReplyTo] = useState<MeetingChatItem | null>(null);
+  const [chatEditingId, setChatEditingId] = useState<string | null>(null);
+  const [chatEditDraft, setChatEditDraft] = useState('');
+  const [chatReactPickerId, setChatReactPickerId] = useState<string | null>(null);
+  const [chatShowEmoji, setChatShowEmoji] = useState(false);
+  const [chatShowGif, setChatShowGif] = useState(false);
+  const [chatSelectedGif, setChatSelectedGif] = useState<string | null>(null);
+  const [chatPendingAtts, setChatPendingAtts] = useState<Array<{ id: string; name: string }>>([]);
+  const [chatUploading, setChatUploading] = useState(false);
+  const [chatSending, setChatSending] = useState(false);
+  const chatFileInputRef = useRef<HTMLInputElement | null>(null);
+  const chatScrollEndRef = useRef<HTMLDivElement | null>(null);
 
   // Participants & Moderation
   const [backendParticipants, setBackendParticipants] = useState<MeetingParticipant[]>([]);
@@ -642,7 +679,7 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
             };
             if (parsed.type === 'media_state_updated' && parsed.data) {
               setSharedMedia(parsed.data);
-            } else if (parsed.type === 'media_state_cleared') {
+            } else if (parsed.type === 'media_cleared' || parsed.type === 'media_state_cleared') {
               setSharedMedia(null);
             }
           } catch {
@@ -742,6 +779,45 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
     return () => window.clearInterval(id);
   }, [waitingStatus, refreshAdmission]);
 
+  const resolveSenderName = useCallback(
+    (senderId?: string | null) => {
+      if (!senderId) return 'Participant';
+      if (currentUser && senderId === currentUser.id) return 'You';
+      const found = backendParticipants.find((p) => p.user_id === senderId);
+      return found?.display_name || found?.guest_name || `Member ${senderId.slice(0, 6)}`;
+    },
+    [backendParticipants, currentUser]
+  );
+
+  const mapChatMessage = useCallback(
+    (m: ChatMessage): MeetingChatItem => ({
+      id: m.id,
+      sender_id: m.sender_id,
+      sender_name: resolveSenderName(m.sender_id),
+      body: m.body,
+      message_type: m.message_type,
+      reply_to_id: m.reply_to_id,
+      metadata: m.metadata,
+      attachments: m.attachments,
+      reactions: m.reactions,
+      edited_at: m.edited_at,
+      created_at: m.created_at,
+      timestamp: new Date(m.created_at).toLocaleTimeString([], {
+        hour: '2-digit',
+        minute: '2-digit',
+      }),
+      is_mine: Boolean(currentUser && m.sender_id === currentUser.id),
+    }),
+    [currentUser, resolveSenderName]
+  );
+
+  // Keep meeting chat scrolled to latest message
+  useEffect(() => {
+    if (drawer === 'chat') {
+      chatScrollEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    }
+  }, [chatMessages.length, drawer]);
+
   // Fetch initial shared media & meeting conversation when admitted
   useEffect(() => {
     if (waitingStatus !== 'admitted') return;
@@ -761,26 +837,12 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
         const ordered = [...msgs].sort(
           (a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
         );
-        setChatMessages(
-          ordered.map((m: ChatMessage) => ({
-            id: m.id,
-            sender_name:
-              currentUser && m.sender_id === currentUser.id
-                ? 'You'
-                : m.sender_id.slice(0, 8),
-            body: m.body,
-            timestamp: new Date(m.created_at).toLocaleTimeString([], {
-              hour: '2-digit',
-              minute: '2-digit',
-            }),
-            is_mine: Boolean(currentUser && m.sender_id === currentUser.id),
-          }))
-        );
+        setChatMessages(ordered.map(mapChatMessage));
       })
       .catch(() => {
         // Guest without user JWT falls back to transient meeting WS chat
       });
-  }, [meeting.id, waitingStatus, currentUser]);
+  }, [meeting.id, waitingStatus, mapChatMessage]);
 
   // Subscribe to persistent meeting conversation WS when available
   useEffect(() => {
@@ -788,29 +850,67 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
     const sub = connectWebSocket(`/ws/conversations/${meetingConvId}`, {
       onMessage: (raw) => {
         const parsed = unwrapRealtimeEvent(raw);
-        if (!parsed || parsed.type !== 'message_created' || !parsed.data.message) return;
-        const m = parsed.data.message as ChatMessage;
-        setChatMessages((prev) => {
-          if (prev.some((item) => item.id === m.id)) return prev;
-          return [
-            ...prev,
-            {
-              id: m.id,
-              sender_name:
-                currentUser && m.sender_id === currentUser.id ? 'You' : m.sender_id.slice(0, 8),
-              body: m.body,
-              timestamp: new Date(m.created_at).toLocaleTimeString([], {
-                hour: '2-digit',
-                minute: '2-digit',
-              }),
-              is_mine: Boolean(currentUser && m.sender_id === currentUser.id),
-            },
-          ];
-        });
+        if (!parsed) return;
+        const { type, data } = parsed;
+
+        if (type === 'message_created' && data.message) {
+          const item = mapChatMessage(data.message as ChatMessage);
+          setChatMessages((prev) => {
+            if (prev.some((x) => x.id === item.id)) return prev;
+            return [...prev, item].sort(
+              (a, b) =>
+                new Date(a.created_at || 0).getTime() - new Date(b.created_at || 0).getTime()
+            );
+          });
+        } else if (type === 'message_updated' && data.message) {
+          const updated = data.message as ChatMessage;
+          setChatMessages((prev) =>
+            prev.map((m) =>
+              m.id === updated.id
+                ? {
+                    ...m,
+                    body: updated.body,
+                    edited_at: updated.edited_at,
+                    attachments: updated.attachments ?? m.attachments,
+                  }
+                : m
+            )
+          );
+        } else if (type === 'message_deleted' && typeof data.message_id === 'string') {
+          setChatMessages((prev) => prev.filter((m) => m.id !== data.message_id));
+        } else if (type === 'reaction_added' && data.reaction) {
+          const reaction = data.reaction as MessageReaction;
+          setChatMessages((prev) =>
+            prev.map((m) => {
+              if (m.id !== reaction.message_id) return m;
+              const existing = m.reactions || [];
+              if (existing.some((r) => r.user_id === reaction.user_id && r.emoji === reaction.emoji)) {
+                return m;
+              }
+              return { ...m, reactions: [...existing, reaction] };
+            })
+          );
+        } else if (type === 'reaction_removed') {
+          const msgId = data.message_id as string;
+          const uid = data.user_id as string;
+          const emoji = data.emoji as string;
+          setChatMessages((prev) =>
+            prev.map((m) =>
+              m.id === msgId
+                ? {
+                    ...m,
+                    reactions: (m.reactions || []).filter(
+                      (r) => !(r.user_id === uid && r.emoji === emoji)
+                    ),
+                  }
+                : m
+            )
+          );
+        }
       },
     });
     return () => sub.close();
-  }, [meetingConvId, currentUser]);
+  }, [meetingConvId, mapChatMessage]);
 
   // Connect /ws/meetings/{id} for moderation, media sync, polls, breakouts, recordings, captions
   useEffect(() => {
@@ -822,7 +922,7 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
 
         if (type === 'media_state_updated' && data.session) {
           setSharedMedia(data.session as MediaSession);
-        } else if (type === 'media_state_cleared') {
+        } else if (type === 'media_cleared' || type === 'media_state_cleared') {
           setSharedMedia(null);
         } else if (type === 'poll_updated') {
           setPollsSignal((n) => n + 1);
@@ -865,6 +965,19 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
         ) {
           void meetingsApi.participants(meeting.id).then(setBackendParticipants).catch(() => {});
           void meetingsApi.listSpeakingRequests(meeting.id).then(setSpeakingRequests).catch(() => {});
+        } else if (type === 'chat' && typeof data.body === 'string' && !meetingConvId) {
+          const sender = typeof data.sender_name === 'string' ? data.sender_name : 'Guest';
+          if (sender === joinData.identity) return;
+          setChatMessages((prev) => [
+            ...prev,
+            {
+              id: `${Date.now()}-${Math.random()}`,
+              sender_name: sender,
+              body: data.body as string,
+              timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+              is_mine: false,
+            },
+          ]);
         }
       },
       onError: () => {},
@@ -941,32 +1054,47 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
   const handleSendChat = async (e: React.FormEvent) => {
     e.preventDefault();
     const text = chatDraft.trim();
-    if (!text) return;
-    setChatDraft('');
+    if (!text && !chatSelectedGif && chatPendingAtts.length === 0) return;
+
     if (meetingConvId) {
+      setChatSending(true);
       try {
-        const sent = await conversationsApi.sendMessage(meetingConvId, { body: text });
-        setChatMessages((prev) =>
-          prev.some((x) => x.id === sent.id)
-            ? prev
-            : [
-                ...prev,
-                {
-                  id: sent.id,
-                  sender_name: 'You',
-                  body: sent.body,
-                  timestamp: new Date(sent.created_at).toLocaleTimeString([], {
-                    hour: '2-digit',
-                    minute: '2-digit',
-                  }),
-                  is_mine: true,
-                },
-              ]
+        const msgType = chatSelectedGif
+          ? 'gif'
+          : chatPendingAtts.length > 0 && !text
+            ? 'file'
+            : 'text';
+        const metadata = chatSelectedGif ? { gif_url: chatSelectedGif } : undefined;
+        const attIds = chatPendingAtts.map((a) => a.id);
+
+        const sent = await conversationsApi.sendMessage(meetingConvId, {
+          body: text || (chatSelectedGif ? 'GIF' : 'Attachment'),
+          message_type: msgType,
+          reply_to_id: chatReplyTo?.id || undefined,
+          attachment_ids: attIds.length ? attIds : undefined,
+          metadata,
+        });
+        for (const att of chatPendingAtts) {
+          await attachmentsApi.complete(att.id, sent.id).catch(() => {});
+        }
+        const refreshed = await conversationsApi.messages(meetingConvId, 60);
+        const ordered = [...refreshed].sort(
+          (a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
         );
+        setChatMessages(ordered.map(mapChatMessage));
+        setChatDraft('');
+        setChatReplyTo(null);
+        setChatSelectedGif(null);
+        setChatPendingAtts([]);
+        setChatShowEmoji(false);
+        setChatShowGif(false);
       } catch (err) {
         setError(err instanceof ApiError ? err.message : 'Failed sending chat message.');
+      } finally {
+        setChatSending(false);
       }
-    } else {
+    } else if (text) {
+      setChatDraft('');
       setChatMessages((prev) => [
         ...prev,
         {
@@ -978,6 +1106,93 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
         },
       ]);
       wsRef.current?.send({ type: 'chat', body: text, sender_name: joinData.identity });
+    }
+  };
+
+  const handleChatFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !meetingConvId) return;
+    setChatUploading(true);
+    setError(null);
+    try {
+      const presigned = await attachmentsApi.presign({
+        file_name: file.name,
+        content_type: file.type || 'application/octet-stream',
+        size_bytes: file.size,
+        conversation_id: meetingConvId,
+        meeting_id: meeting.id,
+      });
+      await attachmentsApi.uploadToS3(presigned.upload_url, file, presigned.attachment.id);
+      await attachmentsApi.complete(presigned.attachment.id);
+      setChatPendingAtts((prev) => [...prev, { id: presigned.attachment.id, name: file.name }]);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Attachment upload failed.');
+    } finally {
+      setChatUploading(false);
+      e.target.value = '';
+    }
+  };
+
+  const handleChatDownloadAtt = async (attachmentId: string, fileName: string) => {
+    try {
+      const res = await attachmentsApi.downloadUrl(attachmentId);
+      const a = document.createElement('a');
+      a.href = res.download_url;
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      a.download = fileName;
+      a.click();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Unable to download attachment.');
+    }
+  };
+
+  const handleChatSaveEdit = async (messageId: string) => {
+    if (!chatEditDraft.trim()) return;
+    try {
+      const updated = await conversationsApi.editMessage(messageId, chatEditDraft.trim());
+      setChatMessages((prev) =>
+        prev.map((m) =>
+          m.id === messageId ? { ...m, body: updated.body, edited_at: updated.edited_at } : m
+        )
+      );
+      setChatEditingId(null);
+      setChatEditDraft('');
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Failed editing message.');
+    }
+  };
+
+  const handleChatDeleteMessage = async (messageId: string) => {
+    try {
+      await conversationsApi.deleteMessage(messageId);
+      setChatMessages((prev) => prev.filter((m) => m.id !== messageId));
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Failed deleting message.');
+    }
+  };
+
+  const handleChatToggleReaction = async (
+    messageId: string,
+    emoji: string,
+    alreadyMine: boolean
+  ) => {
+    setChatReactPickerId(null);
+    try {
+      if (alreadyMine) {
+        await conversationsApi.removeReaction(messageId, emoji);
+      } else {
+        await conversationsApi.addReaction(messageId, emoji);
+      }
+      if (meetingConvId) {
+        const refreshed = await conversationsApi.messages(meetingConvId, 60);
+        const ordered = [...refreshed].sort(
+          (a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
+        );
+        setChatMessages(ordered.map(mapChatMessage));
+      }
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Reaction failed.');
     }
   };
 
@@ -2434,58 +2649,559 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
                         No meeting messages yet.
                       </div>
                     ) : (
-                      chatMessages.map((m) => (
-                        <div
-                          key={m.id}
-                          style={{
-                            display: 'flex',
-                            flexDirection: 'column',
-                            alignItems: m.is_mine ? 'flex-end' : 'flex-start',
-                            gap: 4,
-                          }}
-                        >
-                          <span style={{ fontSize: 11, color: 'rgba(255,255,255,0.6)' }}>
-                            {m.sender_name} {m.timestamp}
-                          </span>
+                      chatMessages.map((m) => {
+                        const displaySender = m.is_mine
+                          ? 'You'
+                          : m.sender_id
+                            ? resolveSenderName(m.sender_id)
+                            : m.sender_name;
+                        const gifUrl =
+                          typeof m.metadata?.gif_url === 'string'
+                            ? m.metadata.gif_url
+                            : undefined;
+                        const replyTarget = m.reply_to_id
+                          ? chatMessages.find((cand) => cand.id === m.reply_to_id)
+                          : null;
+                        const reactionGroups = new Map<
+                          string,
+                          { emoji: string; count: number; mine: boolean }
+                        >();
+                        for (const r of m.reactions || []) {
+                          const ex = reactionGroups.get(r.emoji) || {
+                            emoji: r.emoji,
+                            count: 0,
+                            mine: false,
+                          };
+                          ex.count += 1;
+                          if (currentUser && r.user_id === currentUser.id) ex.mine = true;
+                          reactionGroups.set(r.emoji, ex);
+                        }
+
+                        return (
                           <div
+                            key={m.id}
+                            className="km-meeting-msg-group"
                             style={{
-                              maxWidth: '88%',
-                              padding: '9px 12px',
-                              borderRadius: 12,
-                              background: m.is_mine
-                                ? 'var(--accent-green)'
-                                : 'rgba(255,255,255,0.09)',
-                              color: '#ffffff',
-                              fontSize: 13,
-                              lineHeight: 1.4,
+                              alignItems: m.is_mine ? 'flex-end' : 'flex-start',
                             }}
                           >
-                            {m.body}
+                            <div
+                              style={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: 6,
+                                flexWrap: 'wrap',
+                                flexDirection: m.is_mine ? 'row-reverse' : 'row',
+                              }}
+                            >
+                              <span style={{ fontSize: 11, color: 'rgba(255,255,255,0.62)' }}>
+                                {displaySender} {m.timestamp}
+                                {m.edited_at ? ' (edited)' : ''}
+                              </span>
+
+                              {meetingConvId && (
+                                <div className="km-meeting-msg-actions">
+                                  <button
+                                    type="button"
+                                    className="km-meeting-msg-act-btn"
+                                    title="React with emoji"
+                                    aria-label="React with emoji"
+                                    onClick={() =>
+                                      setChatReactPickerId((p) => (p === m.id ? null : m.id))
+                                    }
+                                  >
+                                    <Smile size={12} />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="km-meeting-msg-act-btn"
+                                    title="Reply"
+                                    aria-label="Reply to message"
+                                    onClick={() => setChatReplyTo(m)}
+                                  >
+                                    <Reply size={12} />
+                                  </button>
+                                  {m.is_mine && (
+                                    <button
+                                      type="button"
+                                      className="km-meeting-msg-act-btn"
+                                      title="Edit message"
+                                      aria-label="Edit message"
+                                      onClick={() => {
+                                        setChatEditingId(m.id);
+                                        setChatEditDraft(m.body);
+                                      }}
+                                    >
+                                      <Pencil size={12} />
+                                    </button>
+                                  )}
+                                  {(m.is_mine || isHostOrMod) && (
+                                    <button
+                                      type="button"
+                                      className="km-meeting-msg-act-btn danger"
+                                      title="Delete message"
+                                      aria-label="Delete message"
+                                      onClick={() => void handleChatDeleteMessage(m.id)}
+                                    >
+                                      <Trash2 size={12} />
+                                    </button>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+
+                            {/* Quick Emoji Reaction Popover */}
+                            {chatReactPickerId === m.id && (
+                              <div
+                                style={{
+                                  display: 'flex',
+                                  gap: 4,
+                                  padding: '4px 6px',
+                                  borderRadius: 9999,
+                                  background: '#1C1F24',
+                                  border: '1px solid rgba(209, 176, 90, 0.45)',
+                                  boxShadow: '0 8px 20px rgba(0,0,0,0.45)',
+                                }}
+                              >
+                                {MEETING_QUICK_EMOJIS.map((em) => {
+                                  const mine = reactionGroups.get(em)?.mine || false;
+                                  return (
+                                    <button
+                                      key={em}
+                                      type="button"
+                                      onClick={() => void handleChatToggleReaction(m.id, em, mine)}
+                                      style={{
+                                        border: 'none',
+                                        background: mine
+                                          ? 'rgba(209, 176, 90, 0.25)'
+                                          : 'transparent',
+                                        borderRadius: 9999,
+                                        width: 26,
+                                        height: 26,
+                                        cursor: 'pointer',
+                                        fontSize: 14,
+                                      }}
+                                    >
+                                      {em}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            )}
+
+                            {/* Message Bubble or Inline Editor */}
+                            <div
+                              style={{
+                                maxWidth: '88%',
+                                padding: '9px 12px',
+                                borderRadius: 12,
+                                background: m.is_mine
+                                  ? 'var(--accent-green)'
+                                  : 'rgba(255,255,255,0.09)',
+                                color: '#ffffff',
+                                fontSize: 13,
+                                lineHeight: 1.4,
+                                wordBreak: 'break-word',
+                              }}
+                            >
+                              {replyTarget && (
+                                <div
+                                  style={{
+                                    borderLeft: '2px solid #D1B05A',
+                                    paddingLeft: 8,
+                                    marginBottom: 6,
+                                    fontSize: 11.5,
+                                    color: 'rgba(255,255,255,0.78)',
+                                  }}
+                                >
+                                  Replying to {replyTarget.sender_name}:{' '}
+                                  {replyTarget.body.slice(0, 48)}
+                                </div>
+                              )}
+
+                              {chatEditingId === m.id ? (
+                                <div style={{ display: 'grid', gap: 6 }}>
+                                  <input
+                                    type="text"
+                                    value={chatEditDraft}
+                                    onChange={(e) => setChatEditDraft(e.target.value)}
+                                    onKeyDown={(e) => {
+                                      if (e.key === 'Enter') {
+                                        e.preventDefault();
+                                        void handleChatSaveEdit(m.id);
+                                      }
+                                    }}
+                                    style={{
+                                      borderRadius: 8,
+                                      border: '1px solid rgba(255,255,255,0.28)',
+                                      background: 'rgba(0,0,0,0.35)',
+                                      color: '#ffffff',
+                                      padding: '5px 8px',
+                                      fontSize: 12.5,
+                                    }}
+                                  />
+                                  <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end' }}>
+                                    <button
+                                      type="button"
+                                      onClick={() => void handleChatSaveEdit(m.id)}
+                                      style={{
+                                        border: 'none',
+                                        borderRadius: 9999,
+                                        padding: '3px 9px',
+                                        background: '#D1B05A',
+                                        color: '#0C181F',
+                                        fontSize: 11,
+                                        fontWeight: 600,
+                                        cursor: 'pointer',
+                                      }}
+                                    >
+                                      Save
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setChatEditingId(null)}
+                                      style={{
+                                        border: '1px solid rgba(255,255,255,0.25)',
+                                        borderRadius: 9999,
+                                        padding: '3px 9px',
+                                        background: 'transparent',
+                                        color: '#ffffff',
+                                        fontSize: 11,
+                                        cursor: 'pointer',
+                                      }}
+                                    >
+                                      Cancel
+                                    </button>
+                                  </div>
+                                </div>
+                              ) : (
+                                <>
+                                  {gifUrl && (
+                                    <img
+                                      src={gifUrl}
+                                      alt="GIF"
+                                      style={{
+                                        maxWidth: '100%',
+                                        maxHeight: 150,
+                                        borderRadius: 8,
+                                        display: 'block',
+                                        marginBottom: m.body && m.body !== 'GIF' ? 6 : 0,
+                                      }}
+                                    />
+                                  )}
+                                  {(!gifUrl || (m.body && m.body !== 'GIF')) && (
+                                    <div>{m.body}</div>
+                                  )}
+                                  {m.attachments && m.attachments.length > 0 && (
+                                    <div style={{ display: 'grid', gap: 6, marginTop: 6 }}>
+                                      {m.attachments.map((att) => (
+                                        <button
+                                          key={att.id}
+                                          type="button"
+                                          onClick={() =>
+                                            void handleChatDownloadAtt(att.id, att.file_name)
+                                          }
+                                          style={{
+                                            display: 'flex',
+                                            alignItems: 'center',
+                                            gap: 6,
+                                            padding: '5px 8px',
+                                            borderRadius: 8,
+                                            border: '1px solid rgba(255,255,255,0.2)',
+                                            background: 'rgba(0,0,0,0.28)',
+                                            color: '#F5F2EA',
+                                            fontSize: 11.5,
+                                            cursor: 'pointer',
+                                            textAlign: 'left',
+                                          }}
+                                        >
+                                          <Download size={12} style={{ flexShrink: 0, color: '#D1B05A' }} />
+                                          <span
+                                            style={{
+                                              overflow: 'hidden',
+                                              textOverflow: 'ellipsis',
+                                              whiteSpace: 'nowrap',
+                                            }}
+                                          >
+                                            {att.file_name}
+                                          </span>
+                                        </button>
+                                      ))}
+                                    </div>
+                                  )}
+                                </>
+                              )}
+                            </div>
+
+                            {/* Reaction Pills */}
+                            {reactionGroups.size > 0 && (
+                              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+                                {Array.from(reactionGroups.values()).map((rg) => (
+                                  <button
+                                    key={rg.emoji}
+                                    type="button"
+                                    onClick={() =>
+                                      void handleChatToggleReaction(m.id, rg.emoji, rg.mine)
+                                    }
+                                    style={{
+                                      borderRadius: 9999,
+                                      padding: '2px 7px',
+                                      fontSize: 11,
+                                      cursor: 'pointer',
+                                      border: rg.mine
+                                        ? '1px solid #D1B05A'
+                                        : '1px solid rgba(255,255,255,0.16)',
+                                      background: rg.mine
+                                        ? 'rgba(209, 176, 90, 0.2)'
+                                        : 'rgba(255,255,255,0.06)',
+                                      color: '#F5F2EA',
+                                    }}
+                                  >
+                                    {rg.emoji} {rg.count}
+                                  </button>
+                                ))}
+                              </div>
+                            )}
                           </div>
-                        </div>
-                      ))
+                        );
+                      })
                     )}
+                    <div ref={chatScrollEndRef} />
                   </div>
+
+                  {/* Pending Reply / Attachment / GIF Chips */}
+                  {(chatReplyTo || chatPendingAtts.length > 0 || chatSelectedGif) && (
+                    <div
+                      style={{
+                        display: 'flex',
+                        flexWrap: 'wrap',
+                        gap: 6,
+                        padding: '6px 12px',
+                        borderTop: '1px solid rgba(255,255,255,0.08)',
+                        background: 'rgba(255,255,255,0.04)',
+                      }}
+                    >
+                      {chatReplyTo && (
+                        <span
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 5,
+                            fontSize: 11,
+                            padding: '3px 8px',
+                            borderRadius: 9999,
+                            background: 'rgba(209, 176, 90, 0.2)',
+                            color: '#EECB72',
+                          }}
+                        >
+                          <Reply size={11} /> {chatReplyTo.body.slice(0, 28)}
+                          <button
+                            type="button"
+                            onClick={() => setChatReplyTo(null)}
+                            style={{ border: 'none', background: 'transparent', color: 'inherit', cursor: 'pointer', padding: 0 }}
+                          >
+                            <X size={11} />
+                          </button>
+                        </span>
+                      )}
+                      {chatPendingAtts.map((att) => (
+                        <span
+                          key={att.id}
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 5,
+                            fontSize: 11,
+                            padding: '3px 8px',
+                            borderRadius: 9999,
+                            background: 'rgba(21, 128, 61, 0.25)',
+                            color: '#86EFAC',
+                          }}
+                        >
+                          <Check size={11} /> {att.name}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setChatPendingAtts((p) => p.filter((x) => x.id !== att.id))
+                            }
+                            style={{ border: 'none', background: 'transparent', color: 'inherit', cursor: 'pointer', padding: 0 }}
+                          >
+                            <X size={11} />
+                          </button>
+                        </span>
+                      ))}
+                      {chatSelectedGif && (
+                        <span
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 5,
+                            fontSize: 11,
+                            padding: '3px 8px',
+                            borderRadius: 9999,
+                            background: 'rgba(209, 176, 90, 0.2)',
+                            color: '#EECB72',
+                          }}
+                        >
+                          GIF ready
+                          <button
+                            type="button"
+                            onClick={() => setChatSelectedGif(null)}
+                            style={{ border: 'none', background: 'transparent', color: 'inherit', cursor: 'pointer', padding: 0 }}
+                          >
+                            <X size={11} />
+                          </button>
+                        </span>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Emoji / GIF Picker Trays */}
+                  {chatShowEmoji && (
+                    <div
+                      style={{
+                        display: 'flex',
+                        flexWrap: 'wrap',
+                        gap: 6,
+                        padding: '8px 12px',
+                        borderTop: '1px solid rgba(255,255,255,0.08)',
+                        background: 'rgba(255,255,255,0.04)',
+                      }}
+                    >
+                      {MEETING_QUICK_EMOJIS.map((em) => (
+                        <button
+                          key={em}
+                          type="button"
+                          onClick={() => setChatDraft((d) => `${d}${em}`)}
+                          style={{
+                            border: '1px solid rgba(255,255,255,0.12)',
+                            borderRadius: 8,
+                            width: 30,
+                            height: 30,
+                            background: 'rgba(255,255,255,0.06)',
+                            cursor: 'pointer',
+                            fontSize: 15,
+                          }}
+                        >
+                          {em}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  {chatShowGif && (
+                    <div
+                      style={{
+                        display: 'grid',
+                        gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
+                        gap: 6,
+                        padding: '8px 12px',
+                        borderTop: '1px solid rgba(255,255,255,0.08)',
+                        background: 'rgba(255,255,255,0.04)',
+                      }}
+                    >
+                      {MEETING_GIFS.map((g) => (
+                        <button
+                          key={g.url}
+                          type="button"
+                          onClick={() => {
+                            setChatSelectedGif(g.url);
+                            setChatShowGif(false);
+                          }}
+                          style={{
+                            padding: 4,
+                            borderRadius: 8,
+                            border: '1px solid rgba(255,255,255,0.14)',
+                            background: 'rgba(0,0,0,0.35)',
+                            color: '#F5F2EA',
+                            cursor: 'pointer',
+                            fontSize: 10.5,
+                          }}
+                        >
+                          <img
+                            src={g.url}
+                            alt={g.label}
+                            style={{ width: '100%', height: 52, objectFit: 'cover', borderRadius: 6 }}
+                          />
+                          <div style={{ marginTop: 2 }}>{g.label}</div>
+                        </button>
+                      ))}
+                    </div>
+                  )}
 
                   <form
                     onSubmit={handleSendChat}
                     style={{
                       display: 'flex',
                       alignItems: 'center',
-                      gap: 8,
-                      padding: 12,
+                      gap: 6,
+                      padding: 10,
                       borderTop: '1px solid rgba(255,255,255,0.08)',
                     }}
                   >
+                    {meetingConvId && (
+                      <>
+                        <input
+                          ref={chatFileInputRef}
+                          type="file"
+                          style={{ display: 'none' }}
+                          onChange={(e) => void handleChatFileSelect(e)}
+                        />
+                        <button
+                          type="button"
+                          disabled={chatUploading}
+                          onClick={() => chatFileInputRef.current?.click()}
+                          title="Attach file"
+                          aria-label="Attach file"
+                          className="km-meeting-msg-act-btn"
+                          style={{ width: 28, height: 28, background: 'rgba(255,255,255,0.06)' }}
+                        >
+                          <Paperclip size={13} />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setChatShowEmoji((v) => !v);
+                            setChatShowGif(false);
+                          }}
+                          title="Insert emoji"
+                          aria-label="Insert emoji"
+                          className="km-meeting-msg-act-btn"
+                          style={{ width: 28, height: 28, background: 'rgba(255,255,255,0.06)' }}
+                        >
+                          <Smile size={13} />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setChatShowGif((v) => !v);
+                            setChatShowEmoji(false);
+                          }}
+                          title="Add GIF"
+                          aria-label="Add GIF"
+                          className="km-meeting-msg-act-btn"
+                          style={{
+                            width: 28,
+                            height: 28,
+                            background: 'rgba(255,255,255,0.06)',
+                            fontSize: 9.5,
+                            fontWeight: 700,
+                          }}
+                        >
+                          GIF
+                        </button>
+                      </>
+                    )}
                     <input
                       type="text"
                       value={chatDraft}
                       onChange={(e) => setChatDraft(e.target.value)}
-                      placeholder="Type a message..."
+                      placeholder={chatUploading ? 'Uploading…' : 'Type a message...'}
                       aria-label="Type a meeting message"
                       style={{
                         flex: 1,
-                        padding: '9px 14px',
+                        minWidth: 0,
+                        padding: '8px 12px',
                         borderRadius: 9999,
                         border: '1px solid rgba(255,255,255,0.14)',
                         background: 'rgba(255,255,255,0.06)',
@@ -2496,10 +3212,12 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
                     />
                     <button
                       type="submit"
+                      disabled={chatSending || chatUploading}
                       aria-label="Send meeting message"
                       style={{
-                        width: 34,
-                        height: 34,
+                        width: 32,
+                        height: 32,
+                        flexShrink: 0,
                         borderRadius: 9999,
                         border: 'none',
                         background: 'var(--accent-green)',
@@ -2510,7 +3228,7 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
                         cursor: 'pointer',
                       }}
                     >
-                      <Send size={14} />
+                      <Send size={13} />
                     </button>
                   </form>
                 </>

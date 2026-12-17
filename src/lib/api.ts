@@ -396,7 +396,12 @@ async function rawFetch(
   options: RequestInit & { skipAuthRetry?: boolean } = {}
 ): Promise<Response> {
   const headers = new Headers(options.headers);
-  if (options.body && !(options.body instanceof FormData) && !headers.has('Content-Type')) {
+  if (
+    options.body &&
+    !(options.body instanceof FormData) &&
+    !(options.body instanceof Blob) &&
+    !headers.has('Content-Type')
+  ) {
     headers.set('Content-Type', 'application/json');
   }
   if (inMemoryAccessToken && !headers.has('Authorization')) {
@@ -1385,15 +1390,33 @@ export const attachmentsApi = {
       body: JSON.stringify(payload),
     });
   },
-  async uploadToS3(uploadUrl: string, file: File): Promise<void> {
-    const res = await fetch(uploadUrl, {
-      method: 'PUT',
-      headers: { 'Content-Type': file.type || 'application/octet-stream' },
-      body: file,
-    });
-    if (!res.ok) {
-      throw new ApiError(res.status, 'Failed uploading file to storage bucket.');
+  async uploadToS3(uploadUrl: string, file: File, attachmentId?: string): Promise<void> {
+    try {
+      const res = await fetch(uploadUrl, {
+        method: 'PUT',
+        headers: { 'Content-Type': file.type || 'application/octet-stream' },
+        body: file,
+      });
+      if (res.ok) return;
+      if (!attachmentId) {
+        throw new ApiError(res.status, 'Failed uploading file to storage bucket.');
+      }
+    } catch (err) {
+      if (!attachmentId) {
+        throw err instanceof ApiError
+          ? err
+          : new ApiError(0, 'Failed uploading file to storage bucket.');
+      }
     }
+
+    await apiFetch<Attachment>(
+      `/api/v1/attachments/${encodeURIComponent(attachmentId)}/upload`,
+      {
+        method: 'PUT',
+        headers: { 'Content-Type': file.type || 'application/octet-stream' },
+        body: file,
+      }
+    );
   },
   complete(attachmentId: string, messageId?: string): Promise<Attachment> {
     return apiFetch<Attachment>(
@@ -1406,7 +1429,7 @@ export const attachmentsApi = {
   },
   downloadUrl(attachmentId: string): Promise<PresignDownloadResponse> {
     return apiFetch<PresignDownloadResponse>(
-      `/api/v1/attachments/${encodeURIComponent(attachmentId)}/download-url`
+      `/api/v1/attachments/${encodeURIComponent(attachmentId)}/download`
     );
   },
   remove(attachmentId: string): Promise<void> {
