@@ -1,6 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Track, type Participant } from 'livekit-client';
 import {
+  Captions,
+  Check,
   ExternalLink,
+  Eye,
+  EyeOff,
   Film,
   Maximize2,
   Minimize2,
@@ -9,6 +14,7 @@ import {
   RefreshCw,
   SkipBack,
   SkipForward,
+  SlidersHorizontal,
   Volume2,
   VolumeX,
   X,
@@ -25,6 +31,318 @@ interface ResolvedSource {
 }
 
 const PLAYBACK_RATES = [0.75, 1, 1.25, 1.5, 2] as const;
+
+const YOUTUBE_QUALITY_LEVELS: Array<{ id: string; label: string; short: string }> = [
+  { id: 'auto', label: 'Auto (Recommended)', short: 'Auto' },
+  { id: 'hd1080', label: '1080p HD', short: '1080p' },
+  { id: 'hd720', label: '720p HD', short: '720p' },
+  { id: 'large', label: '480p', short: '480p' },
+  { id: 'medium', label: '360p', short: '360p' },
+  { id: 'small', label: '240p', short: '240p' },
+];
+
+const QUALITY_SHORT_MAP: Record<string, string> = {
+  auto: 'Auto',
+  default: 'Auto',
+  highres: '4K+',
+  hd2160: '2160p',
+  hd1440: '1440p',
+  hd1080: '1080p',
+  hd720: '720p',
+  large: '480p',
+  medium: '360p',
+  small: '240p',
+  tiny: '144p',
+};
+
+const CAPTION_LANGUAGES: Array<{ code: string; label: string }> = [
+  { code: 'en', label: 'English' },
+  { code: 'hi', label: 'Hindi' },
+  { code: 'es', label: 'Spanish' },
+  { code: 'fr', label: 'French' },
+  { code: 'de', label: 'German' },
+  { code: 'ja', label: 'Japanese' },
+];
+
+export interface VoiceFocusParticipant {
+  participant: Participant;
+  isSpeaking: boolean;
+  isLocal: boolean;
+}
+
+interface VoiceFocusSquircleCardProps {
+  voiceFocus: VoiceFocusParticipant;
+  containerRef: React.RefObject<HTMLDivElement | null>;
+  onHide: () => void;
+}
+
+const VoiceFocusSquircleCard: React.FC<VoiceFocusSquircleCardProps> = ({
+  voiceFocus,
+  containerRef,
+  onHide,
+}) => {
+  const { participant, isSpeaking, isLocal } = voiceFocus;
+  const cardRef = useRef<HTMLDivElement | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const [hasVideo, setHasVideo] = useState(false);
+  const [pos, setPos] = useState<{ x: number; y: number } | null>(null);
+  const [dragging, setDragging] = useState(false);
+  const dragStateRef = useRef<{
+    pointerId: number;
+    startClientX: number;
+    startClientY: number;
+    origX: number;
+    origY: number;
+  } | null>(null);
+
+  useEffect(() => {
+    const el = videoRef.current;
+    const syncTracks = () => {
+      const camPub = participant.getTrackPublication(Track.Source.Camera);
+      const chosenTrack = camPub?.track;
+      const canShow = Boolean(chosenTrack && !chosenTrack.isMuted && (isLocal || camPub?.isSubscribed));
+      if (canShow && chosenTrack && videoRef.current) {
+        chosenTrack.attach(videoRef.current);
+        setHasVideo(true);
+      } else {
+        if (videoRef.current) {
+          chosenTrack?.detach(videoRef.current);
+        }
+        setHasVideo(false);
+      }
+    };
+
+    syncTracks();
+    participant.on('trackMuted', syncTracks);
+    participant.on('trackUnmuted', syncTracks);
+    participant.on('trackSubscribed', syncTracks);
+    participant.on('trackUnsubscribed', syncTracks);
+    participant.on('localTrackPublished', syncTracks);
+    participant.on('localTrackUnpublished', syncTracks);
+
+    return () => {
+      participant.off('trackMuted', syncTracks);
+      participant.off('trackUnmuted', syncTracks);
+      participant.off('trackSubscribed', syncTracks);
+      participant.off('trackUnsubscribed', syncTracks);
+      participant.off('localTrackPublished', syncTracks);
+      participant.off('localTrackUnpublished', syncTracks);
+      if (el) {
+        participant.getTrackPublication(Track.Source.Camera)?.track?.detach(el);
+      }
+    };
+  }, [participant, isLocal]);
+
+  const clampPos = useCallback(
+    (x: number, y: number) => {
+      const root = containerRef.current;
+      const card = cardRef.current;
+      if (!root || !card) return { x, y };
+      const maxX = Math.max(8, root.clientWidth - card.offsetWidth - 8);
+      const maxY = Math.max(54, root.clientHeight - card.offsetHeight - 96);
+      return {
+        x: Math.max(8, Math.min(maxX, x)),
+        y: Math.max(54, Math.min(maxY, y)),
+      };
+    },
+    [containerRef]
+  );
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    const root = containerRef.current;
+    const card = cardRef.current;
+    if (!root || !card) return;
+    const rootRect = root.getBoundingClientRect();
+    const cardRect = card.getBoundingClientRect();
+    const origX = cardRect.left - rootRect.left;
+    const origY = cardRect.top - rootRect.top;
+
+    dragStateRef.current = {
+      pointerId: e.pointerId,
+      startClientX: e.clientX,
+      startClientY: e.clientY,
+      origX,
+      origY,
+    };
+    setPos(clampPos(origX, origY));
+    setDragging(true);
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore if capture unsupported
+    }
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const drag = dragStateRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    const dx = e.clientX - drag.startClientX;
+    const dy = e.clientY - drag.startClientY;
+    setPos(clampPos(drag.origX + dx, drag.origY + dy));
+  };
+
+  const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    const drag = dragStateRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    dragStateRef.current = null;
+    setDragging(false);
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    } catch {
+      // ignore
+    }
+  };
+
+  const displayName = participant.name || participant.identity || 'Speaker';
+  const initials = displayName
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((w) => w[0]?.toUpperCase() || '')
+    .join('');
+
+  return (
+    <div
+      ref={cardRef}
+      onPointerDown={handlePointerDown}
+      onPointerMove={handlePointerMove}
+      onPointerUp={handlePointerUp}
+      onPointerCancel={handlePointerUp}
+      title="Drag to move speaker card"
+      style={{
+        position: 'absolute',
+        zIndex: 38,
+        ...(pos ? { left: pos.x, top: pos.y } : { right: 18, bottom: 108 }),
+        width: 138,
+        height: 138,
+        borderRadius: 34,
+        overflow: 'hidden',
+        background: '#14171C',
+        border: isSpeaking
+          ? '2.5px solid #D1B05A'
+          : '1.5px solid rgba(255, 255, 255, 0.24)',
+        boxShadow: isSpeaking
+          ? '0 0 0 3px rgba(209, 176, 90, 0.3), 0 16px 36px rgba(0,0,0,0.62)'
+          : '0 16px 36px rgba(0,0,0,0.55)',
+        cursor: dragging ? 'grabbing' : 'grab',
+        touchAction: 'none',
+        userSelect: 'none',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        transition: dragging ? 'none' : 'border-color 150ms ease, box-shadow 150ms ease',
+      }}
+    >
+      <video
+        ref={videoRef}
+        autoPlay
+        playsInline
+        muted
+        style={{
+          width: '100%',
+          height: '100%',
+          objectFit: 'cover',
+          display: hasVideo ? 'block' : 'none',
+          transform: isLocal ? 'scaleX(-1)' : undefined,
+          pointerEvents: 'none',
+        }}
+      />
+
+      {!hasVideo && (
+        <div
+          style={{
+            width: 52,
+            height: 52,
+            borderRadius: 9999,
+            background: 'rgba(209, 176, 90, 0.22)',
+            border: '1px solid rgba(209, 176, 90, 0.5)',
+            color: '#EECB72',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            fontWeight: 700,
+            fontSize: 17,
+            pointerEvents: 'none',
+          }}
+        >
+          {initials || 'S'}
+        </div>
+      )}
+
+      {/* Hide Speaker Card Button */}
+      <button
+        type="button"
+        onPointerDown={(e) => e.stopPropagation()}
+        onClick={(e) => {
+          e.stopPropagation();
+          onHide();
+        }}
+        aria-label="Hide speaker video card"
+        title="Hide speaker card"
+        style={{
+          position: 'absolute',
+          top: 9,
+          right: 9,
+          width: 24,
+          height: 24,
+          borderRadius: 9999,
+          border: '1px solid rgba(255,255,255,0.2)',
+          background: 'rgba(12, 14, 16, 0.72)',
+          color: '#F5F2EA',
+          display: 'inline-flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          cursor: 'pointer',
+          padding: 0,
+        }}
+      >
+        <EyeOff size={12} />
+      </button>
+
+      {/* Voice Focus Name Pill */}
+      <div
+        style={{
+          position: 'absolute',
+          left: 10,
+          right: 10,
+          bottom: 9,
+          padding: '3px 8px',
+          borderRadius: 9999,
+          background: 'rgba(12, 14, 16, 0.74)',
+          backdropFilter: 'blur(6px)',
+          border: '1px solid rgba(255,255,255,0.12)',
+          color: '#F5F2EA',
+          fontSize: 10.5,
+          fontWeight: 600,
+          display: 'flex',
+          alignItems: 'center',
+          gap: 5,
+          pointerEvents: 'none',
+        }}
+      >
+        <span
+          style={{
+            width: 6,
+            height: 6,
+            borderRadius: 9999,
+            flexShrink: 0,
+            background: isSpeaking ? '#4ADE80' : '#D1B05A',
+          }}
+        />
+        <span
+          style={{
+            overflow: 'hidden',
+            textOverflow: 'ellipsis',
+            whiteSpace: 'nowrap',
+          }}
+        >
+          {isLocal ? 'You' : displayName}
+        </span>
+      </div>
+    </div>
+  );
+};
 
 export function normalizeMediaUrl(raw: string): string {
   const trimmed = raw.trim();
@@ -258,6 +576,7 @@ interface SharedMediaPlayerProps {
   canControl: boolean;
   isHostOrMod: boolean;
   compact?: boolean;
+  voiceFocus?: VoiceFocusParticipant | null;
   onShareTab?: () => void;
   onControl: (
     action: 'play' | 'pause' | 'seek' | 'set_rate',
@@ -272,6 +591,7 @@ export const SharedMediaPlayer: React.FC<SharedMediaPlayerProps> = ({
   canControl,
   isHostOrMod,
   compact = false,
+  voiceFocus = null,
   onShareTab,
   onControl,
   onClear,
@@ -280,6 +600,7 @@ export const SharedMediaPlayer: React.FC<SharedMediaPlayerProps> = ({
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  const controlsPopoverRef = useRef<HTMLDivElement | null>(null);
 
   const [forceMode, setForceMode] = useState<'video' | 'iframe' | undefined>(undefined);
   const [fallbackNotice, setFallbackNotice] = useState<string | null>(null);
@@ -287,6 +608,16 @@ export const SharedMediaPlayer: React.FC<SharedMediaPlayerProps> = ({
   const [mutedForAutoplay, setMutedForAutoplay] = useState(false);
   const [volume, setVolume] = useState(0.85);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [pipHidden, setPipHidden] = useState(false);
+  const [openMenu, setOpenMenu] = useState<'none' | 'quality' | 'captions'>('none');
+  const [selectedQuality, setSelectedQuality] = useState<string>('auto');
+  const [ytAvailableQualities, setYtAvailableQualities] = useState<string[]>([]);
+  const [ytCurrentQuality, setYtCurrentQuality] = useState<string | null>(null);
+  const [nativeVideoRes, setNativeVideoRes] = useState<string | null>(null);
+  const [captionsEnabled, setCaptionsEnabled] = useState<boolean>(false);
+  const [captionLang, setCaptionLang] = useState<string>('en');
+  const [nativeTracks, setNativeTracks] = useState<Array<{ index: number; label: string; lang: string }>>([]);
+  const [selectedNativeTrackIdx, setSelectedNativeTrackIdx] = useState<number>(0);
   const [knownDurationMs, setKnownDurationMs] = useState<number>(session.duration_ms || 0);
   const [displayPosMs, setDisplayPosMs] = useState<number>(() =>
     getExpectedPositionMs(session, session.duration_ms || 0)
@@ -300,6 +631,9 @@ export const SharedMediaPlayer: React.FC<SharedMediaPlayerProps> = ({
   const sessionRef = useRef<MediaSession>(session);
   const canControlRef = useRef<boolean>(canControl);
   const draggingSeekRef = useRef<number | null>(draggingSeekMs);
+  const selectedQualityRef = useRef<string>(selectedQuality);
+  const captionsEnabledRef = useRef<boolean>(captionsEnabled);
+  const captionLangRef = useRef<string>(captionLang);
   const clockSkewMsRef = useRef<number>(0);
   const anchorRef = useRef<{
     revision: number;
@@ -318,6 +652,9 @@ export const SharedMediaPlayer: React.FC<SharedMediaPlayerProps> = ({
   sessionRef.current = session;
   canControlRef.current = canControl;
   draggingSeekRef.current = draggingSeekMs;
+  selectedQualityRef.current = selectedQuality;
+  captionsEnabledRef.current = captionsEnabled;
+  captionLangRef.current = captionLang;
   volumeRef.current = volume;
   mutedRef.current = muted;
   mutedForAutoplayRef.current = mutedForAutoplay;
@@ -332,12 +669,33 @@ export const SharedMediaPlayer: React.FC<SharedMediaPlayerProps> = ({
     setMutedForAutoplay(false);
     setFallbackNotice(null);
     setDraggingSeekMs(null);
+    setOpenMenu('none');
+    setSelectedQuality('auto');
+    setYtAvailableQualities([]);
+    setYtCurrentQuality(null);
+    setNativeVideoRes(null);
+    setNativeTracks([]);
     setKnownDurationMs(session.duration_ms || 0);
     ytDurationRef.current = 0;
     ytReadyRef.current = false;
     ytCurrentTimeRef.current = null;
     lastAppliedRevisionRef.current = null;
   }, [session.media_url, session.media_type]);
+
+  // Close Quality / Captions menus when clicking outside
+  useEffect(() => {
+    if (openMenu === 'none') return;
+    const onDocDown = (e: PointerEvent) => {
+      if (
+        controlsPopoverRef.current &&
+        !controlsPopoverRef.current.contains(e.target as Node)
+      ) {
+        setOpenMenu('none');
+      }
+    };
+    document.addEventListener('pointerdown', onDocDown);
+    return () => document.removeEventListener('pointerdown', onDocDown);
+  }, [openMenu]);
 
   useEffect(() => {
     if (session.duration_ms && session.duration_ms > 0) {
@@ -561,13 +919,52 @@ export const SharedMediaPlayer: React.FC<SharedMediaPlayerProps> = ({
           event?: string;
           info?:
             | number
-            | { duration?: number; currentTime?: number; playerState?: number };
+            | string
+            | {
+                duration?: number;
+                currentTime?: number;
+                playerState?: number;
+                playbackQuality?: string;
+                availableQualityLevels?: string[];
+              };
         };
 
         if (msg.event === 'onReady') {
           ytReadyRef.current = true;
           window.clearInterval(retryId);
           syncYouTubePlayer(true);
+          const win = iframeRef.current?.contentWindow;
+          if (win) {
+            if (selectedQualityRef.current !== 'auto') {
+              win.postMessage(
+                JSON.stringify({
+                  event: 'command',
+                  func: 'setPlaybackQuality',
+                  args: [selectedQualityRef.current],
+                }),
+                '*'
+              );
+            }
+            if (captionsEnabledRef.current) {
+              win.postMessage(
+                JSON.stringify({ event: 'command', func: 'loadModule', args: ['captions'] }),
+                '*'
+              );
+              win.postMessage(
+                JSON.stringify({
+                  event: 'command',
+                  func: 'setOption',
+                  args: ['captions', 'track', { languageCode: captionLangRef.current }],
+                }),
+                '*'
+              );
+            }
+          }
+          return;
+        }
+
+        if (msg.event === 'onPlaybackQualityChange' && typeof msg.info === 'string') {
+          setYtCurrentQuality(msg.info);
           return;
         }
 
@@ -600,6 +997,12 @@ export const SharedMediaPlayer: React.FC<SharedMediaPlayerProps> = ({
             if (draggingSeekRef.current === null) {
               setDisplayPosMs(posMs);
             }
+          }
+          if (typeof msg.info.playbackQuality === 'string') {
+            setYtCurrentQuality(msg.info.playbackQuality);
+          }
+          if (Array.isArray(msg.info.availableQualityLevels)) {
+            setYtAvailableQualities(msg.info.availableQualityLevels);
           }
           if (typeof msg.info.playerState === 'number') {
             enforceState(msg.info.playerState);
@@ -703,6 +1106,78 @@ export const SharedMediaPlayer: React.FC<SharedMediaPlayerProps> = ({
       return;
     }
     setMuted((m) => !m);
+  };
+
+  const handleSelectQuality = (qualityId: string) => {
+    setSelectedQuality(qualityId);
+    setOpenMenu('none');
+    if (resolved.kind === 'youtube' && iframeRef.current?.contentWindow) {
+      const targetQ = qualityId === 'auto' ? 'default' : qualityId;
+      iframeRef.current.contentWindow.postMessage(
+        JSON.stringify({ event: 'command', func: 'setPlaybackQuality', args: [targetQ] }),
+        '*'
+      );
+    }
+  };
+
+  const applyCaptionsState = useCallback(
+    (enabled: boolean, lang: string, nativeIdx: number) => {
+      if (resolved.kind === 'youtube' && iframeRef.current?.contentWindow) {
+        const win = iframeRef.current.contentWindow;
+        if (enabled) {
+          win.postMessage(
+            JSON.stringify({ event: 'command', func: 'loadModule', args: ['captions'] }),
+            '*'
+          );
+          win.postMessage(
+            JSON.stringify({
+              event: 'command',
+              func: 'setOption',
+              args: ['captions', 'track', { languageCode: lang }],
+            }),
+            '*'
+          );
+        } else {
+          win.postMessage(
+            JSON.stringify({
+              event: 'command',
+              func: 'setOption',
+              args: ['captions', 'track', {}],
+            }),
+            '*'
+          );
+          win.postMessage(
+            JSON.stringify({ event: 'command', func: 'unloadModule', args: ['captions'] }),
+            '*'
+          );
+        }
+      } else if (resolved.kind === 'video' && videoRef.current) {
+        const tracks = videoRef.current.textTracks;
+        for (let i = 0; i < tracks.length; i += 1) {
+          tracks[i].mode = enabled && i === nativeIdx ? 'showing' : 'disabled';
+        }
+      }
+    },
+    [resolved.kind]
+  );
+
+  const syncNativeVideoCapabilities = () => {
+    const el = videoRef.current;
+    if (!el) return;
+    if (el.videoHeight > 0) {
+      setNativeVideoRes(`${el.videoHeight}p`);
+    }
+    const list: Array<{ index: number; label: string; lang: string }> = [];
+    for (let i = 0; i < el.textTracks.length; i += 1) {
+      const t = el.textTracks[i];
+      list.push({
+        index: i,
+        label: t.label || t.language || `Track ${i + 1}`,
+        lang: t.language || '',
+      });
+    }
+    setNativeTracks(list);
+    applyCaptionsState(captionsEnabledRef.current, captionLangRef.current, selectedNativeTrackIdx);
   };
 
   const handleNativeMediaError = () => {
@@ -852,6 +1327,24 @@ export const SharedMediaPlayer: React.FC<SharedMediaPlayerProps> = ({
         </div>
 
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+          {isFullscreen && voiceFocus && pipHidden && (
+            <button
+              type="button"
+              onClick={() => setPipHidden(false)}
+              className="pill-btn"
+              style={{
+                padding: '4px 10px',
+                fontSize: 11.5,
+                background: 'rgba(209, 176, 90, 0.18)',
+                borderColor: 'rgba(209, 176, 90, 0.5)',
+                color: '#EECB72',
+              }}
+              title="Show active speaker video card"
+            >
+              <Eye size={12} /> Show Speaker
+            </button>
+          )}
+
           {resolved.kind !== 'audio' && (
             <button
               type="button"
@@ -968,7 +1461,10 @@ export const SharedMediaPlayer: React.FC<SharedMediaPlayerProps> = ({
             src={resolved.src}
             playsInline
             onClick={canControl ? handleTogglePlayPause : undefined}
-            onLoadedMetadata={() => applyHtmlMediaSync(true)}
+            onLoadedMetadata={() => {
+              syncNativeVideoCapabilities();
+              applyHtmlMediaSync(true);
+            }}
             onError={handleNativeMediaError}
             style={{
               width: '100%',
@@ -1066,6 +1562,13 @@ export const SharedMediaPlayer: React.FC<SharedMediaPlayerProps> = ({
               />
             )}
           </div>
+        )}
+        {isFullscreen && voiceFocus && !pipHidden && (
+          <VoiceFocusSquircleCard
+            voiceFocus={voiceFocus}
+            containerRef={playerRootRef}
+            onHide={() => setPipHidden(true)}
+          />
         )}
       </div>
 
@@ -1271,8 +1774,330 @@ export const SharedMediaPlayer: React.FC<SharedMediaPlayerProps> = ({
               )}
             </div>
 
-            {/* Right: Local Volume / Mute & Single Fullscreen Toggle */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            {/* Right: Quality, Captions, Local Volume / Mute & Single Fullscreen Toggle */}
+            <div
+              ref={controlsPopoverRef}
+              style={{ position: 'relative', display: 'flex', alignItems: 'center', gap: 8 }}
+            >
+              {(resolved.kind === 'youtube' || resolved.kind === 'video') && (
+                <>
+                  {/* Captions (CC) Control */}
+                  <div style={{ position: 'relative' }}>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setOpenMenu((m) => (m === 'captions' ? 'none' : 'captions'))
+                      }
+                      aria-label="Captions and subtitles"
+                      aria-expanded={openMenu === 'captions'}
+                      title={captionsEnabled ? 'Captions On' : 'Captions Off'}
+                      style={{
+                        height: 32,
+                        padding: '0 10px',
+                        borderRadius: 9999,
+                        border: captionsEnabled
+                          ? '1px solid #D1B05A'
+                          : '1px solid rgba(255,255,255,0.14)',
+                        background: captionsEnabled
+                          ? 'rgba(209, 176, 90, 0.22)'
+                          : 'rgba(255,255,255,0.06)',
+                        color: captionsEnabled ? '#EECB72' : '#F5F2EA',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 5,
+                        fontSize: 11.5,
+                        fontWeight: 600,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      <Captions size={14} />
+                      <span>CC</span>
+                    </button>
+
+                    {openMenu === 'captions' && (
+                      <div
+                        role="menu"
+                        aria-label="Caption settings"
+                        style={{
+                          position: 'absolute',
+                          bottom: 'calc(100% + 8px)',
+                          right: 0,
+                          width: 210,
+                          borderRadius: 12,
+                          background: '#16191F',
+                          border: '1px solid rgba(209, 176, 90, 0.45)',
+                          boxShadow: '0 14px 36px rgba(0,0,0,0.6)',
+                          padding: 8,
+                          zIndex: 50,
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: 6,
+                        }}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const next = !captionsEnabled;
+                            setCaptionsEnabled(next);
+                            applyCaptionsState(next, captionLang, selectedNativeTrackIdx);
+                            if (!next) setOpenMenu('none');
+                          }}
+                          style={{
+                            width: '100%',
+                            padding: '7px 10px',
+                            borderRadius: 8,
+                            border: 'none',
+                            background: captionsEnabled
+                              ? 'rgba(209, 176, 90, 0.22)'
+                              : 'rgba(255,255,255,0.08)',
+                            color: captionsEnabled ? '#EECB72' : '#F5F2EA',
+                            fontSize: 12,
+                            fontWeight: 600,
+                            cursor: 'pointer',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                          }}
+                        >
+                          <span>{captionsEnabled ? 'Captions: ON' : 'Captions: OFF'}</span>
+                          <span>{captionsEnabled ? 'Disable' : 'Enable'}</span>
+                        </button>
+
+                        {resolved.kind === 'youtube' ? (
+                          <div style={{ display: 'grid', gap: 2 }}>
+                            <div style={{ fontSize: 10.5, color: '#D0C5B2', padding: '2px 4px' }}>
+                              Subtitle Language
+                            </div>
+                            {CAPTION_LANGUAGES.map((lang) => {
+                              const active = captionsEnabled && captionLang === lang.code;
+                              return (
+                                <button
+                                  key={lang.code}
+                                  type="button"
+                                  onClick={() => {
+                                    setCaptionLang(lang.code);
+                                    setCaptionsEnabled(true);
+                                    applyCaptionsState(true, lang.code, selectedNativeTrackIdx);
+                                    setOpenMenu('none');
+                                  }}
+                                  style={{
+                                    width: '100%',
+                                    padding: '5px 8px',
+                                    borderRadius: 7,
+                                    border: 'none',
+                                    background: active
+                                      ? 'rgba(209, 176, 90, 0.18)'
+                                      : 'transparent',
+                                    color: active ? '#EECB72' : '#F5F2EA',
+                                    fontSize: 12,
+                                    cursor: 'pointer',
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'space-between',
+                                    textAlign: 'left',
+                                  }}
+                                >
+                                  <span>{lang.label}</span>
+                                  {active && <Check size={12} />}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        ) : nativeTracks.length > 0 ? (
+                          <div style={{ display: 'grid', gap: 2 }}>
+                            <div style={{ fontSize: 10.5, color: '#D0C5B2', padding: '2px 4px' }}>
+                              Subtitle Tracks
+                            </div>
+                            {nativeTracks.map((tr) => {
+                              const active = captionsEnabled && selectedNativeTrackIdx === tr.index;
+                              return (
+                                <button
+                                  key={tr.index}
+                                  type="button"
+                                  onClick={() => {
+                                    setSelectedNativeTrackIdx(tr.index);
+                                    setCaptionsEnabled(true);
+                                    applyCaptionsState(true, captionLang, tr.index);
+                                    setOpenMenu('none');
+                                  }}
+                                  style={{
+                                    width: '100%',
+                                    padding: '5px 8px',
+                                    borderRadius: 7,
+                                    border: 'none',
+                                    background: active
+                                      ? 'rgba(209, 176, 90, 0.18)'
+                                      : 'transparent',
+                                    color: active ? '#EECB72' : '#F5F2EA',
+                                    fontSize: 12,
+                                    cursor: 'pointer',
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'space-between',
+                                    textAlign: 'left',
+                                  }}
+                                >
+                                  <span>{tr.label}</span>
+                                  {active && <Check size={12} />}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        ) : (
+                          <div style={{ fontSize: 11, color: '#D0C5B2', padding: '2px 6px' }}>
+                            No subtitle track embedded in this video source.
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Quality Control */}
+                  <div style={{ position: 'relative' }}>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setOpenMenu((m) => (m === 'quality' ? 'none' : 'quality'))
+                      }
+                      aria-label="Video quality"
+                      aria-expanded={openMenu === 'quality'}
+                      title="Video quality"
+                      style={{
+                        height: 32,
+                        padding: '0 10px',
+                        borderRadius: 9999,
+                        border:
+                          selectedQuality !== 'auto'
+                            ? '1px solid #D1B05A'
+                            : '1px solid rgba(255,255,255,0.14)',
+                        background:
+                          selectedQuality !== 'auto'
+                            ? 'rgba(209, 176, 90, 0.2)'
+                            : 'rgba(255,255,255,0.06)',
+                        color: selectedQuality !== 'auto' ? '#EECB72' : '#F5F2EA',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 5,
+                        fontSize: 11.5,
+                        fontWeight: 600,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      <SlidersHorizontal size={13} />
+                      <span>
+                        {selectedQuality === 'auto'
+                          ? ytCurrentQuality && QUALITY_SHORT_MAP[ytCurrentQuality]
+                            ? `Auto (${QUALITY_SHORT_MAP[ytCurrentQuality]})`
+                            : nativeVideoRes
+                              ? `Auto (${nativeVideoRes})`
+                              : 'Auto'
+                          : QUALITY_SHORT_MAP[selectedQuality] || selectedQuality}
+                      </span>
+                    </button>
+
+                    {openMenu === 'quality' && (
+                      <div
+                        role="menu"
+                        aria-label="Quality settings"
+                        style={{
+                          position: 'absolute',
+                          bottom: 'calc(100% + 8px)',
+                          right: 0,
+                          width: 196,
+                          borderRadius: 12,
+                          background: '#16191F',
+                          border: '1px solid rgba(209, 176, 90, 0.45)',
+                          boxShadow: '0 14px 36px rgba(0,0,0,0.6)',
+                          padding: 8,
+                          zIndex: 50,
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: 2,
+                        }}
+                      >
+                        <div style={{ fontSize: 10.5, color: '#D0C5B2', padding: '2px 6px 4px' }}>
+                          Playback Quality
+                        </div>
+                        {resolved.kind === 'youtube' ? (
+                          (ytAvailableQualities.length > 0
+                            ? [
+                                { id: 'auto', label: 'Auto (Recommended)' },
+                                ...ytAvailableQualities
+                                  .filter((q) => q !== 'auto' && q !== 'default')
+                                  .map((q) => ({
+                                    id: q,
+                                    label:
+                                      YOUTUBE_QUALITY_LEVELS.find((l) => l.id === q)?.label ||
+                                      QUALITY_SHORT_MAP[q] ||
+                                      q,
+                                  })),
+                              ]
+                            : YOUTUBE_QUALITY_LEVELS
+                          ).map((opt) => {
+                            const active = selectedQuality === opt.id;
+                            return (
+                              <button
+                                key={opt.id}
+                                type="button"
+                                onClick={() => handleSelectQuality(opt.id)}
+                                style={{
+                                  width: '100%',
+                                  padding: '6px 8px',
+                                  borderRadius: 7,
+                                  border: 'none',
+                                  background: active
+                                    ? 'rgba(209, 176, 90, 0.18)'
+                                    : 'transparent',
+                                  color: active ? '#EECB72' : '#F5F2EA',
+                                  fontSize: 12,
+                                  cursor: 'pointer',
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'space-between',
+                                  textAlign: 'left',
+                                }}
+                              >
+                                <span>{opt.label}</span>
+                                {active && <Check size={12} />}
+                              </button>
+                            );
+                          })
+                        ) : (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => handleSelectQuality('auto')}
+                              style={{
+                                width: '100%',
+                                padding: '6px 8px',
+                                borderRadius: 7,
+                                border: 'none',
+                                background: 'rgba(209, 176, 90, 0.18)',
+                                color: '#EECB72',
+                                fontSize: 12,
+                                cursor: 'pointer',
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'space-between',
+                                textAlign: 'left',
+                              }}
+                            >
+                              <span>
+                                {nativeVideoRes ? `Source (${nativeVideoRes})` : 'Auto (Source)'}
+                              </span>
+                              <Check size={12} />
+                            </button>
+                            <div style={{ fontSize: 10.5, color: '#D0C5B2', padding: '4px 6px 2px' }}>
+                              Direct stream uses native source resolution.
+                            </div>
+                          </>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </>
+              )}
+
               <button
                 type="button"
                 onClick={handleMuteToggle}

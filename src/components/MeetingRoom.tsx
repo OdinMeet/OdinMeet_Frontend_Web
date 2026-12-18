@@ -1431,6 +1431,40 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
     return remoteFirst || participants[0];
   }, [participants, pinnedIdentity, lastSpeakerIdentity]);
 
+  const lastVideoSpeakerRef = useRef<string | null>(null);
+  const fullscreenVoiceFocus = useMemo(() => {
+    const local = roomRef.current?.localParticipant;
+    const videoEnabled = participants.filter((p) => {
+      const camPub = p.getTrackPublication(Track.Source.Camera);
+      const isLocal = p === local;
+      return Boolean(camPub?.track && !camPub.isMuted && (isLocal || camPub.isSubscribed));
+    });
+    if (videoEnabled.length === 0) return null;
+
+    const activeRemote = videoEnabled.find(
+      (p) => p !== local && activeSpeakerIds.has(p.identity)
+    );
+    const activeAny = activeRemote || videoEnabled.find((p) => activeSpeakerIds.has(p.identity));
+    if (activeAny) {
+      lastVideoSpeakerRef.current = activeAny.identity;
+    }
+
+    const remembered = lastVideoSpeakerRef.current
+      ? videoEnabled.find((p) => p.identity === lastVideoSpeakerRef.current)
+      : undefined;
+    const lastGlobal = lastSpeakerIdentity
+      ? videoEnabled.find((p) => p.identity === lastSpeakerIdentity)
+      : undefined;
+    const remoteFirst = videoEnabled.find((p) => p !== local);
+    const chosen = activeAny || remembered || lastGlobal || remoteFirst || videoEnabled[0];
+
+    return {
+      participant: chosen,
+      isSpeaking: activeSpeakerIds.has(chosen.identity),
+      isLocal: chosen === local,
+    };
+  }, [participants, activeSpeakerIds, lastSpeakerIdentity]);
+
   const effectiveLayout: MeetingViewLayout =
     hasStageMedia && viewLayout === 'gallery' ? 'spotlight' : viewLayout;
 
@@ -2228,6 +2262,7 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
                       session={sharedMedia}
                       canControl={canControlMedia}
                       isHostOrMod={isHostOrMod}
+                      voiceFocus={fullscreenVoiceFocus}
                       onShareTab={() => void startOrStopScreenShare()}
                       onControl={(action, pos, rate) =>
                         void handleMediaControl(action, pos, rate)
