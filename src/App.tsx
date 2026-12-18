@@ -37,6 +37,11 @@ import { AuthView } from './components/AuthView';
 import { CalendarView } from './components/CalendarView';
 import { ChatView } from './components/ChatView';
 import { CommandPalette } from './components/CommandPalette';
+import {
+  FluidDateTimePicker,
+  addMinutesLocal,
+  formatToLocalInput,
+} from './components/FluidDateTimePicker';
 import { HomeHub } from './components/HomeHub';
 import { MeetingPreJoin } from './components/MeetingPreJoin';
 import { MeetingRoom } from './components/MeetingRoom';
@@ -102,6 +107,7 @@ export default function App() {
   const [newMeetingDescription, setNewMeetingDescription] = useState('');
   const [newMeetingType, setNewMeetingType] = useState<MeetingType>('instant');
   const [newMeetingStart, setNewMeetingStart] = useState('');
+  const [newMeetingDurationMins, setNewMeetingDurationMins] = useState<number>(10);
   const [newMeetingEnd, setNewMeetingEnd] = useState('');
   const [newMeetingRrule, setNewMeetingRrule] = useState('');
   const [newMeetingInvitees, setNewMeetingInvitees] = useState('');
@@ -687,18 +693,60 @@ export default function App() {
       if (target.getHours() === 0 && target.getMinutes() === 0) {
         target.setHours(10, 0, 0, 0);
       }
-      const local = new Date(target.getTime() - target.getTimezoneOffset() * 60000)
-        .toISOString()
-        .slice(0, 16);
-      setNewMeetingStart(local);
-    } else if (defaultType !== 'instant' && !newMeetingStart) {
-      const d = new Date(Date.now() + 30 * 60 * 1000);
-      const local = new Date(d.getTime() - d.getTimezoneOffset() * 60000)
-        .toISOString()
-        .slice(0, 16);
-      setNewMeetingStart(local);
+      const localStart = formatToLocalInput(target);
+      setNewMeetingStart(localStart);
+      setNewMeetingDurationMins(10);
+      setNewMeetingEnd(addMinutesLocal(localStart, 10));
+    } else if (defaultType !== 'instant') {
+      const baseStart =
+        newMeetingStart || formatToLocalInput(new Date(Date.now() + 10 * 60 * 1000));
+      setNewMeetingStart(baseStart);
+      const dur = newMeetingStart ? newMeetingDurationMins || 10 : 10;
+      if (!newMeetingStart) setNewMeetingDurationMins(10);
+      setNewMeetingEnd(addMinutesLocal(baseStart, dur));
     }
     setNewMeetingOpen(true);
+  };
+
+  const handleMeetingTypeSelect = (nextType: MeetingType) => {
+    setNewMeetingType(nextType);
+    if (nextType !== 'instant' && !newMeetingStart) {
+      const start = formatToLocalInput(new Date(Date.now() + 10 * 60 * 1000));
+      setNewMeetingStart(start);
+      setNewMeetingDurationMins(10);
+      setNewMeetingEnd(addMinutesLocal(start, 10));
+    }
+  };
+
+  const handleMeetingStartChange = (nextStart: string) => {
+    setNewMeetingStart(nextStart);
+    const dur = newMeetingDurationMins > 0 ? newMeetingDurationMins : 10;
+    setNewMeetingEnd(addMinutesLocal(nextStart, dur));
+  };
+
+  const handleMeetingDurationChange = (nextMins: number) => {
+    const clamped = Math.max(5, Math.min(720, Math.round(nextMins) || 10));
+    setNewMeetingDurationMins(clamped);
+    if (newMeetingStart) {
+      setNewMeetingEnd(addMinutesLocal(newMeetingStart, clamped));
+    }
+  };
+
+  const handleMeetingEndChange = (nextEnd: string) => {
+    const startMs = newMeetingStart ? new Date(newMeetingStart).getTime() : NaN;
+    const endMs = nextEnd ? new Date(nextEnd).getTime() : NaN;
+    if (Number.isFinite(startMs) && Number.isFinite(endMs)) {
+      if (endMs <= startMs) {
+        setNewMeetingDurationMins(10);
+        setNewMeetingEnd(addMinutesLocal(newMeetingStart, 10));
+        return;
+      }
+      const diffMins = Math.max(5, Math.round((endMs - startMs) / 60000));
+      setNewMeetingDurationMins(diffMins);
+      setNewMeetingEnd(nextEnd);
+      return;
+    }
+    setNewMeetingEnd(nextEnd);
   };
 
   const handleCancelMeeting = async (m: Meeting) => {
@@ -749,6 +797,7 @@ export default function App() {
       setNewMeetingType('instant');
       setNewMeetingPassword('');
       setNewMeetingStart('');
+      setNewMeetingDurationMins(10);
       setNewMeetingEnd('');
       setNewMeetingRrule('');
       setNewMeetingInvitees('');
@@ -1374,6 +1423,7 @@ export default function App() {
                   <span>{modalError}</span>
                 </div>
               )}
+              {/* 1. Meeting Title */}
               <label style={modalLabelStyle}>
                 Meeting Title
                 <input
@@ -1386,63 +1436,134 @@ export default function App() {
                 />
               </label>
 
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(195px, 1fr))', gap: 10 }}>
-                <label style={modalLabelStyle}>
-                  Type
-                  <select
-                    value={newMeetingType}
-                    onChange={(e) => setNewMeetingType(e.target.value as MeetingType)}
-                    style={modalInputStyle}
-                  >
-                    <option value="instant">Instant (Join now)</option>
-                    <option value="scheduled">Scheduled</option>
-                    <option value="recurring">Recurring</option>
-                  </select>
-                </label>
-                {newMeetingType !== 'instant' && (
-                  <label style={modalLabelStyle}>
-                    Start Time
-                    <input
-                      type="datetime-local"
-                      required
-                      value={newMeetingStart}
-                      onChange={(e) => setNewMeetingStart(e.target.value)}
-                      style={modalInputStyle}
-                    />
-                  </label>
-                )}
-              </div>
+              {/* 2. Type */}
+              <label style={modalLabelStyle}>
+                Type
+                <select
+                  value={newMeetingType}
+                  onChange={(e) => handleMeetingTypeSelect(e.target.value as MeetingType)}
+                  style={modalInputStyle}
+                >
+                  <option value="instant">Instant (Join now)</option>
+                  <option value="scheduled">Scheduled</option>
+                  <option value="recurring">Recurring</option>
+                </select>
+              </label>
 
               {newMeetingType !== 'instant' && (
                 <>
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(195px, 1fr))', gap: 10 }}>
-                    <label style={modalLabelStyle}>
-                      End Time (optional)
-                      <input
-                        type="datetime-local"
-                        value={newMeetingEnd}
-                        onChange={(e) => setNewMeetingEnd(e.target.value)}
-                        style={modalInputStyle}
-                      />
-                    </label>
-                    <label style={modalLabelStyle}>
-                      Invitee Emails
-                      <input
-                        type="text"
-                        value={newMeetingInvitees}
-                        onChange={(e) => setNewMeetingInvitees(e.target.value)}
-                        placeholder="a@co.com, b@co.com"
-                        style={modalInputStyle}
-                      />
-                    </label>
+                  {/* 3. Fluid Start Time */}
+                  <FluidDateTimePicker
+                    label="Start Time"
+                    value={newMeetingStart}
+                    onChange={handleMeetingStartChange}
+                  />
+
+                  {/* 4. Duration (syncs directly to End Time) */}
+                  <div style={{ display: 'grid', gap: 6 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                      <span style={{ fontSize: 12.5, fontWeight: 600 }}>Duration</span>
+                      <span
+                        style={{
+                          fontFamily: 'Fira Code, monospace',
+                          fontSize: 11.5,
+                          fontWeight: 600,
+                          color: '#755B09',
+                          background: 'rgba(209, 176, 90, 0.2)',
+                          padding: '2px 8px',
+                          borderRadius: 9999,
+                        }}
+                      >
+                        {newMeetingDurationMins >= 60
+                          ? `${Math.floor(newMeetingDurationMins / 60)}h ${newMeetingDurationMins % 60 ? `${newMeetingDurationMins % 60}m` : ''}`.trim()
+                          : `${newMeetingDurationMins} min`}
+                      </span>
+                    </div>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
+                      {[10, 15, 30, 45, 60, 90].map((mins) => {
+                        const active = newMeetingDurationMins === mins;
+                        return (
+                          <button
+                            key={mins}
+                            type="button"
+                            onClick={() => handleMeetingDurationChange(mins)}
+                            style={{
+                              borderRadius: 9999,
+                              padding: '5px 10px',
+                              fontSize: 12,
+                              fontWeight: 600,
+                              cursor: 'pointer',
+                              border: active
+                                ? '1px solid var(--odin-yellow, #D1B05A)'
+                                : '1px solid var(--km-outline-variant, #D0C5B2)',
+                              background: active
+                                ? 'var(--odin-yellow, #D1B05A)'
+                                : 'var(--km-surface-container-low, #F3F3F6)',
+                              color: active ? '#0C181F' : 'var(--km-on-surface, #1A1C1E)',
+                            }}
+                          >
+                            {mins >= 60 ? `${mins / 60}h` : `${mins}m`}
+                          </button>
+                        );
+                      })}
+                      <label
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 4,
+                          fontSize: 11.5,
+                          marginLeft: 'auto',
+                        }}
+                      >
+                        <input
+                          type="number"
+                          min={5}
+                          max={720}
+                          step={5}
+                          value={newMeetingDurationMins}
+                          onChange={(e) => handleMeetingDurationChange(Number(e.target.value))}
+                          aria-label="Custom duration in minutes"
+                          style={{
+                            ...modalInputStyle,
+                            width: 68,
+                            padding: '5px 8px',
+                            fontSize: 12,
+                            textAlign: 'center',
+                          }}
+                        />
+                        <span>min</span>
+                      </label>
+                    </div>
                   </div>
+
+                  {/* 5. Fluid End Time (auto Start + 10m / synced with Duration) */}
+                  <FluidDateTimePicker
+                    label="End Time"
+                    value={newMeetingEnd}
+                    onChange={handleMeetingEndChange}
+                    minLocalIso={newMeetingStart || undefined}
+                    helperText="Auto-synced (+10m default)"
+                  />
+
+                  {/* 6. Description & Invitees */}
                   <label style={modalLabelStyle}>
                     Description (optional)
-                    <input
-                      type="text"
+                    <textarea
+                      rows={2}
                       value={newMeetingDescription}
                       onChange={(e) => setNewMeetingDescription(e.target.value)}
                       placeholder="Agenda or notes"
+                      style={{ ...modalInputStyle, resize: 'vertical', minHeight: 54 }}
+                    />
+                  </label>
+
+                  <label style={modalLabelStyle}>
+                    Invitee Emails (optional)
+                    <input
+                      type="text"
+                      value={newMeetingInvitees}
+                      onChange={(e) => setNewMeetingInvitees(e.target.value)}
+                      placeholder="a@co.com, b@co.com"
                       style={modalInputStyle}
                     />
                   </label>
