@@ -18,6 +18,7 @@ interface HomeHubProps {
   onLogout: () => void;
   onOpenChat: (personId?: string, conversationId?: string) => void;
   onOpenMeetings: () => void;
+  onOpenCalendar: () => void;
   onOpenSearch: () => void;
   onNewMeeting: () => void;
   onScheduleMeeting: () => void;
@@ -71,6 +72,7 @@ export const HomeHub: React.FC<HomeHubProps> = ({
   onLogout,
   onOpenChat,
   onOpenMeetings,
+  onOpenCalendar,
   onOpenSearch,
   onNewMeeting,
   onScheduleMeeting,
@@ -247,7 +249,7 @@ export const HomeHub: React.FC<HomeHubProps> = ({
       onOpenMeetings();
     } else if (id === 'calendar') {
       setNotesOpen(false);
-      onScheduleMeeting();
+      onOpenCalendar();
     } else if (id === 'notes') {
       setNotesOpen((v) => !v);
     }

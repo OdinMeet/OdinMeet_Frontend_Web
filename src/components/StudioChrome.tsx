@@ -476,7 +476,7 @@ export const StudioHeader: React.FC<StudioHeaderProps> = ({
 };
 
 interface FlyoutRadialRailProps {
-  activeSection: 'chat' | 'meetings';
+  activeSection: 'chat' | 'meetings' | 'calendar';
   onSelectSection: (section: RadialNavId) => void;
 }
 

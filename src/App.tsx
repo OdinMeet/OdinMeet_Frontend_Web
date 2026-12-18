@@ -13,6 +13,7 @@ import {
   workspacesApi,
 } from './lib/api';
 import { detentAudio } from './lib/audio';
+import { buildGoogleCalendarUrl, buildOutlookCalendarUrl } from './lib/calendarLinks';
 import {
   isAuthRouteKind,
   navigatePath,
@@ -21,6 +22,7 @@ import {
 } from './lib/router';
 import { connectWebSocket, unwrapRealtimeEvent, type WsSubscription } from './lib/ws';
 import type {
+  CalendarConnection,
   CallInvite,
   ConversationSummary,
   ExternalCalendarProvider,
@@ -32,13 +34,14 @@ import type {
   WorkspaceWithRole,
 } from './types/api';
 import { AuthView } from './components/AuthView';
+import { CalendarView } from './components/CalendarView';
 import { ChatView } from './components/ChatView';
 import { CommandPalette } from './components/CommandPalette';
 import { HomeHub } from './components/HomeHub';
 import { MeetingPreJoin } from './components/MeetingPreJoin';
 import { MeetingRoom } from './components/MeetingRoom';
 import { MeetingsView } from './components/MeetingsView';
-import { SettingsModal } from './components/SettingsModal';
+import { SettingsModal, type SettingsTab } from './components/SettingsModal';
 import { StudioNotesModal } from './components/StudioNotesModal';
 import type { RadialNavId } from './components/StudioChrome';
 
@@ -46,7 +49,7 @@ const isEphemeralGuestEmail = (email?: string | null) =>
   /^guest\+.*@guest\.odinmeet\.local$/i.test(email || '') ||
   /@deleted\.odinmeet\.local$/i.test(email || '');
 
-type AppView = 'hub' | 'chat' | 'meetings' | 'meeting';
+type AppView = 'hub' | 'chat' | 'meetings' | 'calendar' | 'meeting';
 
 export default function App() {
   const [booting, setBooting] = useState(true);
@@ -59,6 +62,7 @@ export default function App() {
   const [users, setUsers] = useState<UserProfile[]>([]);
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
   const [meetings, setMeetings] = useState<Meeting[]>([]);
+  const [calendarConnections, setCalendarConnections] = useState<CalendarConnection[]>([]);
   const [presenceMap, setPresenceMap] = useState<Record<string, PresenceStatus | string>>({});
   const [myPresence, setMyPresence] = useState<PresenceStatus>('free');
 
@@ -83,12 +87,15 @@ export default function App() {
   // Modals & Popovers
   const [searchOpen, setSearchOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTab>('profile');
   const [notesOpen, setNotesOpen] = useState(false);
   const [newMeetingOpen, setNewMeetingOpen] = useState(false);
   const [newGroupOpen, setNewGroupOpen] = useState(false);
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [globalError, setGlobalError] = useState<string | null>(null);
   const [globalInfo, setGlobalInfo] = useState<string | null>(null);
+  const [lastScheduledMeeting, setLastScheduledMeeting] = useState<Meeting | null>(null);
+  const [autoSyncToCalendar, setAutoSyncToCalendar] = useState(true);
 
   // Dialog form state
   const [newMeetingTitle, setNewMeetingTitle] = useState('');
@@ -142,14 +149,18 @@ export default function App() {
     initialRouteRef.current.kind === 'join' ? initialRouteRef.current.code : undefined;
 
   const loadStudioData = useCallback(async (me: UserProfile) => {
-    const [wsList, userList, convList, recentConvs, meetingList, recentMeetings] = await Promise.all([
-      workspacesApi.list().catch(() => [] as WorkspaceWithRole[]),
-      usersApi.search('').catch(() => [] as UserProfile[]),
-      conversationsApi.list().catch(() => [] as ConversationSummary[]),
-      conversationsApi.recent(20).catch(() => [] as ConversationSummary[]),
-      meetingsApi.list().catch(() => [] as Meeting[]),
-      meetingsApi.recent(15).catch(() => [] as Meeting[]),
-    ]);
+    const [wsList, userList, convList, recentConvs, meetingList, recentMeetings, calConns] =
+      await Promise.all([
+        workspacesApi.list().catch(() => [] as WorkspaceWithRole[]),
+        usersApi.search('').catch(() => [] as UserProfile[]),
+        conversationsApi.list().catch(() => [] as ConversationSummary[]),
+        conversationsApi.recent(20).catch(() => [] as ConversationSummary[]),
+        meetingsApi.list().catch(() => [] as Meeting[]),
+        meetingsApi.recent(15).catch(() => [] as Meeting[]),
+        calendarApi.connections().catch(() => [] as CalendarConnection[]),
+      ]);
+
+    setCalendarConnections(calConns);
 
     setWorkspaces(wsList);
     const defaultWs = wsList.find((w) => w.role !== 'guest') || wsList[0];
@@ -216,10 +227,15 @@ export default function App() {
           state: params.get('state')!,
           redirect_uri: redirectUri,
         })
-        .then(() => {
+        .then((conn) => {
+          setCalendarConnections((prev) => [
+            conn,
+            ...prev.filter((c) => c.provider !== conn.provider),
+          ]);
           setGlobalInfo(`${provider} calendar connected.`);
           window.sessionStorage.removeItem('odinmeet_calendar_provider');
-          window.history.replaceState({}, '', '/');
+          window.history.replaceState({}, '', '/calendar');
+          setView('calendar');
         })
         .catch((err) => {
           setGlobalError(err instanceof ApiError ? err.message : 'Calendar OAuth callback failed.');
@@ -249,6 +265,8 @@ export default function App() {
       if (route.kind === 'chats') {
         setActiveConversationId(route.conversationId || null);
         setView('chat');
+      } else if (route.kind === 'calendar') {
+        setView('calendar');
       } else if (route.kind === 'meetings') {
         if (route.meetingId) {
           await handleJoinMeetingRef.current?.(route.meetingId, 'video');
@@ -277,7 +295,11 @@ export default function App() {
         } else if (active) {
           const initial = initialRouteRef.current;
           if (!isAuthRouteKind(initial.kind) && initial.kind !== 'calendar-callback') {
-            if (initial.kind === 'chats' || initial.kind === 'meetings') {
+            if (
+              initial.kind === 'chats' ||
+              initial.kind === 'meetings' ||
+              initial.kind === 'calendar'
+            ) {
               postLoginRouteRef.current = initial;
             }
             navigatePath('/login', true);
@@ -287,7 +309,11 @@ export default function App() {
         if (active) {
           const initial = initialRouteRef.current;
           if (!isAuthRouteKind(initial.kind) && initial.kind !== 'calendar-callback') {
-            if (initial.kind === 'chats' || initial.kind === 'meetings') {
+            if (
+              initial.kind === 'chats' ||
+              initial.kind === 'meetings' ||
+              initial.kind === 'calendar'
+            ) {
               postLoginRouteRef.current = initial;
             }
             navigatePath('/login', true);
@@ -419,6 +445,8 @@ export default function App() {
     if (pendingTarget?.kind === 'chats') {
       setActiveConversationId(pendingTarget.conversationId || null);
       setView('chat');
+    } else if (pendingTarget?.kind === 'calendar') {
+      setView('calendar');
     } else if (pendingTarget?.kind === 'meetings') {
       if (pendingTarget.meetingId) {
         await handleJoinMeeting(pendingTarget.meetingId, 'video');
@@ -616,7 +644,8 @@ export default function App() {
       setView('meetings');
       if (user) void loadStudioData(user);
     } else if (section === 'calendar') {
-      openMeetingModal('scheduled');
+      setView('calendar');
+      if (user) void loadStudioData(user);
     } else if (section === 'notes') {
       setNotesOpen(true);
     }
@@ -645,10 +674,24 @@ export default function App() {
     setActiveCall(null);
   };
 
-  const openMeetingModal = (defaultType: MeetingType) => {
+  const openSettingsTab = (tab: SettingsTab = 'profile') => {
+    setSettingsInitialTab(tab);
+    setSettingsOpen(true);
+  };
+
+  const openMeetingModal = (defaultType: MeetingType, prefillDate?: Date) => {
     setModalError(null);
     setNewMeetingType(defaultType);
-    if (defaultType !== 'instant' && !newMeetingStart) {
+    if (prefillDate) {
+      const target = new Date(prefillDate);
+      if (target.getHours() === 0 && target.getMinutes() === 0) {
+        target.setHours(10, 0, 0, 0);
+      }
+      const local = new Date(target.getTime() - target.getTimezoneOffset() * 60000)
+        .toISOString()
+        .slice(0, 16);
+      setNewMeetingStart(local);
+    } else if (defaultType !== 'instant' && !newMeetingStart) {
       const d = new Date(Date.now() + 30 * 60 * 1000);
       const local = new Date(d.getTime() - d.getTimezoneOffset() * 60000)
         .toISOString()
@@ -714,7 +757,21 @@ export default function App() {
       if (chosenType === 'instant') {
         await handleJoinMeeting(created.id, 'video');
       } else {
-        setGlobalInfo(`Scheduled "${created.title}" (Code: ${created.join_code}).`);
+        setLastScheduledMeeting(created);
+        if (calendarConnections.length > 0 && autoSyncToCalendar) {
+          try {
+            const synced = await calendarApi.syncMeeting(created.id);
+            setGlobalInfo(
+              synced.length > 0
+                ? `Scheduled "${created.title}" (${created.join_code}) & synced to ${synced.map((s) => s.provider).join(', ')}.`
+                : `Scheduled "${created.title}" (Code: ${created.join_code}).`
+            );
+          } catch {
+            setGlobalInfo(`Scheduled "${created.title}" (Code: ${created.join_code}). Add it to your calendar below.`);
+          }
+        } else {
+          setGlobalInfo(`Scheduled "${created.title}" (Code: ${created.join_code}). Add it to your calendar below.`);
+        }
       }
     } catch (err) {
       const msg = err instanceof ApiError ? err.message : 'Failed to create meeting.';
@@ -838,6 +895,8 @@ export default function App() {
         : '/chats';
     } else if (view === 'meetings') {
       targetPath = '/meetings';
+    } else if (view === 'calendar') {
+      targetPath = '/calendar';
     }
 
     const replace = isAuthRouteKind(currentParsed.kind);
@@ -858,6 +917,9 @@ export default function App() {
         setPendingPreJoin(null);
         setActiveConversationId(route.conversationId || null);
         setView('chat');
+      } else if (route.kind === 'calendar') {
+        setPendingPreJoin(null);
+        setView('calendar');
       } else if (route.kind === 'meetings') {
         if (route.meetingId) {
           if (activeJoinDataRef.current?.meeting.id === route.meetingId && !route.prejoin) {
@@ -932,7 +994,7 @@ export default function App() {
         </div>
       )}
 
-      {globalInfo && (
+      {(globalInfo || lastScheduledMeeting) && (
         <div
           style={{
             position: 'fixed',
@@ -940,7 +1002,7 @@ export default function App() {
             left: '50%',
             transform: 'translateX(-50%)',
             zIndex: 70,
-            maxWidth: 480,
+            maxWidth: 540,
             width: '92%',
             padding: '10px 14px',
             borderRadius: 12,
@@ -948,20 +1010,55 @@ export default function App() {
             border: '1px solid var(--border-strong)',
             boxShadow: 'var(--shadow-card)',
             display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            gap: 10,
+            flexDirection: 'column',
+            gap: 8,
             fontSize: 13,
+            color: '#1A1C1E',
           }}
         >
-          <span>{globalInfo}</span>
-          <button
-            type="button"
-            onClick={() => setGlobalInfo(null)}
-            style={{ border: 'none', background: 'transparent', cursor: 'pointer' }}
-          >
-            <X size={14} />
-          </button>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+            <span>{globalInfo}</span>
+            <button
+              type="button"
+              onClick={() => {
+                setGlobalInfo(null);
+                setLastScheduledMeeting(null);
+              }}
+              style={{ border: 'none', background: 'transparent', cursor: 'pointer', color: '#1A1C1E' }}
+            >
+              <X size={14} />
+            </button>
+          </div>
+          {lastScheduledMeeting && (
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+              <a
+                href={buildGoogleCalendarUrl(lastScheduledMeeting)}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="km-pill-primary"
+                style={{ fontSize: 11.5, padding: '4px 10px', textDecoration: 'none' }}
+              >
+                Add to Google Calendar
+              </a>
+              <a
+                href={buildOutlookCalendarUrl(lastScheduledMeeting)}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="km-pill-secondary"
+                style={{ fontSize: 11.5, padding: '4px 10px', textDecoration: 'none' }}
+              >
+                Add to Outlook
+              </a>
+              <button
+                type="button"
+                onClick={() => void handleDownloadIcs(lastScheduledMeeting)}
+                className="km-pill-secondary"
+                style={{ fontSize: 11.5, padding: '4px 10px' }}
+              >
+                Download .ICS
+              </button>
+            </div>
+          )}
         </div>
       )}
 
@@ -1110,8 +1207,31 @@ export default function App() {
           onScheduleMeeting={() => openMeetingModal('scheduled')}
           onNewGroup={() => setNewGroupOpen(true)}
           onJoinByCode={(code) => void handleJoinByCode(code)}
-          onOpenSettings={() => setSettingsOpen(true)}
+          onOpenSettings={() => openSettingsTab('profile')}
           onNavigateSection={handleNavigateSection}
+        />
+      ) : view === 'calendar' && user ? (
+        <CalendarView
+          currentUser={user}
+          meetings={meetings}
+          calendarConnections={calendarConnections}
+          presenceMap={presenceMap}
+          myPresence={myPresence}
+          soundEnabled={soundEnabled}
+          onPresenceChange={(s) => void handlePresenceChange(s)}
+          onToggleSound={handleToggleSound}
+          onLogout={() => void handleLogout()}
+          onNewMeeting={() => openMeetingModal('instant')}
+          onScheduleOnDate={(d) => openMeetingModal('scheduled', d)}
+          onNewGroup={() => setNewGroupOpen(true)}
+          onJoinByCode={(code) => void handleJoinByCode(code)}
+          onOpenSettings={() => openSettingsTab('profile')}
+          onOpenCalendarIntegrations={() => openSettingsTab('integrations')}
+          onOpenSearch={() => setSearchOpen(true)}
+          onNavigateSection={handleNavigateSection}
+          onJoinMeeting={(id, mode) => void handleJoinMeeting(id, mode)}
+          onDownloadIcs={(m) => void handleDownloadIcs(m)}
+          onSyncCalendar={(m) => void handleSyncCalendar(m)}
         />
       ) : view === 'meetings' && user ? (
         <MeetingsView
@@ -1129,7 +1249,7 @@ export default function App() {
           onScheduleMeeting={() => openMeetingModal('scheduled')}
           onNewGroup={() => setNewGroupOpen(true)}
           onJoinByCode={(code) => void handleJoinByCode(code)}
-          onOpenSettings={() => setSettingsOpen(true)}
+          onOpenSettings={() => openSettingsTab('profile')}
           onOpenSearch={() => setSearchOpen(true)}
           onNavigateSection={handleNavigateSection}
           onJoinMeeting={(id, mode) => void handleJoinMeeting(id, mode)}
@@ -1156,6 +1276,10 @@ export default function App() {
             setView('meetings');
             void loadStudioData(user);
           }}
+          onOpenCalendar={() => {
+            setView('calendar');
+            void loadStudioData(user);
+          }}
           onOpenSearch={() => setSearchOpen(true)}
           onNewMeeting={() => openMeetingModal('instant')}
           onScheduleMeeting={() => openMeetingModal('scheduled')}
@@ -1165,7 +1289,7 @@ export default function App() {
           onCancelMeeting={(m) => void handleCancelMeeting(m)}
           onDownloadIcs={(m) => void handleDownloadIcs(m)}
           onSyncCalendar={(m) => void handleSyncCalendar(m)}
-          onOpenSettings={() => setSettingsOpen(true)}
+          onOpenSettings={() => openSettingsTab('profile')}
         />
       ) : null}
 
@@ -1195,12 +1319,16 @@ export default function App() {
       {user && (
         <SettingsModal
           open={settingsOpen}
+          initialTab={settingsInitialTab}
           user={user}
           workspaces={workspaces}
           activeWorkspaceId={activeWorkspaceId}
           myPresence={myPresence}
           soundEnabled={soundEnabled}
-          onClose={() => setSettingsOpen(false)}
+          onClose={() => {
+            setSettingsOpen(false);
+            void calendarApi.connections().then(setCalendarConnections).catch(() => {});
+          }}
           onUserUpdated={(u) => setUser(u)}
           onPresenceChange={(s) => void handlePresenceChange(s)}
           onToggleSound={handleToggleSound}
@@ -1344,6 +1472,17 @@ export default function App() {
                 />
                 Require Host Admit (Waiting Room)
               </label>
+
+              {newMeetingType !== 'instant' && calendarConnections.length > 0 && (
+                <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5, fontWeight: 500 }}>
+                  <input
+                    type="checkbox"
+                    checked={autoSyncToCalendar}
+                    onChange={(e) => setAutoSyncToCalendar(e.target.checked)}
+                  />
+                  Auto-sync to connected calendar ({calendarConnections.map((c) => c.provider).join(', ')})
+                </label>
+              )}
 
               <button
                 type="button"

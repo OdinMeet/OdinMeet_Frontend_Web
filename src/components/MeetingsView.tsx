@@ -14,6 +14,7 @@ import {
 import { Avatar } from './Avatar';
 import { FlyoutRadialRail, RadialNavId, StudioHeader } from './StudioChrome';
 import { meetingsApi } from '../lib/api';
+import { buildGoogleCalendarUrl, buildOutlookCalendarUrl } from '../lib/calendarLinks';
 import {
   ConversationSummary,
   Meeting,
@@ -667,6 +668,28 @@ export const MeetingsView: React.FC<MeetingsViewProps> = ({
                 <Download size={14} />
                 <span>.ICS</span>
               </button>
+
+              <a
+                href={buildGoogleCalendarUrl(briefMeeting)}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="km-pill-secondary"
+                style={{ textDecoration: 'none' }}
+              >
+                <ExternalLink size={14} />
+                <span>Google Cal</span>
+              </a>
+
+              <a
+                href={buildOutlookCalendarUrl(briefMeeting)}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="km-pill-secondary"
+                style={{ textDecoration: 'none' }}
+              >
+                <ExternalLink size={14} />
+                <span>Outlook</span>
+              </a>
 
               <button
                 type="button"

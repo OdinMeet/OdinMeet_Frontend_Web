@@ -9,7 +9,8 @@ export type ParsedAppRoute =
   | { kind: 'oauth-callback' }
   | { kind: 'calendar-callback' }
   | { kind: 'chats'; conversationId?: string }
-  | { kind: 'meetings'; meetingId?: string; prejoin?: boolean };
+  | { kind: 'meetings'; meetingId?: string; prejoin?: boolean }
+  | { kind: 'calendar' };
 
 export function parsePathname(pathname: string, search = ''): ParsedAppRoute {
   const clean = pathname.replace(/\/+$/, '') || '/';
@@ -37,6 +38,8 @@ export function parsePathname(pathname: string, search = ''): ParsedAppRoute {
     const rawId = clean.slice('/chats/'.length).split('/')[0];
     return { kind: 'chats', conversationId: rawId ? decodeURIComponent(rawId) : undefined };
   }
+
+  if (clean === '/calendar') return { kind: 'calendar' };
 
   if (clean === '/meetings') return { kind: 'meetings' };
   if (clean.startsWith('/meetings/')) {

@@ -44,10 +44,11 @@ import type {
   WorkspaceWithRole,
 } from '../types/api';
 
-type SettingsTab = 'profile' | 'security' | 'workspaces' | 'integrations' | 'admin';
+export type SettingsTab = 'profile' | 'security' | 'workspaces' | 'integrations' | 'admin';
 
 interface SettingsModalProps {
   open: boolean;
+  initialTab?: SettingsTab;
   user: UserProfile;
   workspaces: WorkspaceWithRole[];
   activeWorkspaceId: string | null;
@@ -63,6 +64,7 @@ interface SettingsModalProps {
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   open,
+  initialTab = 'profile',
   user,
   workspaces,
   activeWorkspaceId,
@@ -75,7 +77,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onWorkspacesChanged,
   onLogout,
 }) => {
-  const [tab, setTab] = useState<SettingsTab>('profile');
+  const [tab, setTab] = useState<SettingsTab>(initialTab);
+
+  useEffect(() => {
+    if (open) {
+      setTab(initialTab);
+    }
+  }, [open, initialTab]);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
