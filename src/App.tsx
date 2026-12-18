@@ -13,6 +13,12 @@ import {
   workspacesApi,
 } from './lib/api';
 import { detentAudio } from './lib/audio';
+import {
+  isAuthRouteKind,
+  navigatePath,
+  parsePathname,
+  type ParsedAppRoute,
+} from './lib/router';
 import { connectWebSocket, unwrapRealtimeEvent, type WsSubscription } from './lib/ws';
 import type {
   CallInvite,
@@ -106,17 +112,34 @@ export default function App() {
   const globalWsRef = useRef<WsSubscription | null>(null);
   const usersRef = useRef<UserProfile[]>([]);
   const myPresenceRef = useRef<PresenceStatus>('free');
+  const initialRouteRef = useRef<ParsedAppRoute>(
+    typeof window !== 'undefined'
+      ? parsePathname(window.location.pathname, window.location.search)
+      : { kind: 'home' }
+  );
+  const postLoginRouteRef = useRef<ParsedAppRoute | null>(null);
+  const popstateSyncRef = useRef(false);
+  const userRef = useRef<UserProfile | null>(null);
+  const pendingPreJoinRef = useRef<typeof pendingPreJoin>(null);
+  const activeJoinDataRef = useRef<JoinMeetingResponse | null>(null);
+  const handleJoinMeetingRef = useRef<
+    ((
+      meetingId: string,
+      mode?: 'audio' | 'video' | 'screen',
+      skipPreJoin?: boolean,
+      preloadedMeeting?: Meeting
+    ) => Promise<void>) | null
+  >(null);
+  const handleJoinByCodeRef = useRef<((code: string) => Promise<void>) | null>(null);
+
   usersRef.current = users;
   myPresenceRef.current = myPresence;
+  userRef.current = user;
+  pendingPreJoinRef.current = pendingPreJoin;
+  activeJoinDataRef.current = activeJoinData;
 
-  const initialJoinCode = (() => {
-    const path = window.location.pathname;
-    if (path.startsWith('/join/')) {
-      return path.replace('/join/', '').split('/')[0] || undefined;
-    }
-    const params = new URLSearchParams(window.location.search);
-    return params.get('join') || undefined;
-  })();
+  const initialJoinCode =
+    initialRouteRef.current.kind === 'join' ? initialRouteRef.current.code : undefined;
 
   const loadStudioData = useCallback(async (me: UserProfile) => {
     const [wsList, userList, convList, recentConvs, meetingList, recentMeetings] = await Promise.all([
@@ -209,11 +232,38 @@ export default function App() {
     let active = true;
     const unsubscribe = onSessionExpired(() => {
       if (!active) return;
+      // Do not boot an unauthenticated guest out of an active meeting or pre-join screen.
+      if (!userRef.current && (activeJoinDataRef.current || pendingPreJoinRef.current)) {
+        return;
+      }
       setUser(null);
       setActiveJoinData(null);
+      setPendingPreJoin(null);
+      setActiveConversationId(null);
       setActiveCall(null);
       setView('hub');
+      navigatePath('/login', true);
     });
+
+    const applyInitialRoute = async (route: ParsedAppRoute) => {
+      if (route.kind === 'chats') {
+        setActiveConversationId(route.conversationId || null);
+        setView('chat');
+      } else if (route.kind === 'meetings') {
+        if (route.meetingId) {
+          await handleJoinMeetingRef.current?.(route.meetingId, 'video');
+        } else {
+          setView('meetings');
+        }
+      } else if (route.kind === 'join' && route.code) {
+        await handleJoinByCodeRef.current?.(route.code);
+      } else if (route.kind === 'home' || isAuthRouteKind(route.kind)) {
+        setView('hub');
+        if (isAuthRouteKind(route.kind)) {
+          navigatePath('/', true);
+        }
+      }
+    };
 
     const boot = async () => {
       try {
@@ -221,9 +271,28 @@ export default function App() {
         if (me && active) {
           setUser(me);
           await loadStudioData(me);
+          if (active) {
+            await applyInitialRoute(initialRouteRef.current);
+          }
+        } else if (active) {
+          const initial = initialRouteRef.current;
+          if (!isAuthRouteKind(initial.kind) && initial.kind !== 'calendar-callback') {
+            if (initial.kind === 'chats' || initial.kind === 'meetings') {
+              postLoginRouteRef.current = initial;
+            }
+            navigatePath('/login', true);
+          }
         }
       } catch {
-        // User remains unauthenticated
+        if (active) {
+          const initial = initialRouteRef.current;
+          if (!isAuthRouteKind(initial.kind) && initial.kind !== 'calendar-callback') {
+            if (initial.kind === 'chats' || initial.kind === 'meetings') {
+              postLoginRouteRef.current = initial;
+            }
+            navigatePath('/login', true);
+          }
+        }
       } finally {
         if (active) setBooting(false);
       }
@@ -341,11 +410,24 @@ export default function App() {
 
   const handleAuthenticated = async (me: UserProfile, verificationTokenDev?: string | null) => {
     setUser(me);
-    setView('hub');
     if (verificationTokenDev) {
       setGlobalInfo(`Account created. Dev verification token: ${verificationTokenDev}`);
     }
     await loadStudioData(me);
+    const pendingTarget = postLoginRouteRef.current;
+    postLoginRouteRef.current = null;
+    if (pendingTarget?.kind === 'chats') {
+      setActiveConversationId(pendingTarget.conversationId || null);
+      setView('chat');
+    } else if (pendingTarget?.kind === 'meetings') {
+      if (pendingTarget.meetingId) {
+        await handleJoinMeeting(pendingTarget.meetingId, 'video');
+      } else {
+        setView('meetings');
+      }
+    } else {
+      setView('hub');
+    }
   };
 
   const handleGuestPreJoin = (opts: {
@@ -386,14 +468,15 @@ export default function App() {
       return;
     }
 
-    setActiveConversationId(conversations[0]?.conversation.id || null);
+    setActiveConversationId(null);
     setView('chat');
   };
 
   const handleJoinMeeting = async (
     meetingId: string,
     mode: 'audio' | 'video' | 'screen' = 'video',
-    skipPreJoin = false
+    skipPreJoin = false,
+    preloadedMeeting?: Meeting
   ) => {
     setGlobalError(null);
     if (activeJoinData?.meeting.id === meetingId) {
@@ -410,6 +493,7 @@ export default function App() {
     if (!skipPreJoin) {
       try {
         const target =
+          preloadedMeeting ||
           meetings.find((m) => m.id === meetingId) ||
           (await meetingsApi.get(meetingId));
         setPreJoinError(null);
@@ -476,11 +560,14 @@ export default function App() {
     setGlobalError(null);
     try {
       const meeting = await meetingsApi.getByCode(code);
-      await handleJoinMeeting(meeting.id, 'video');
+      await handleJoinMeeting(meeting.id, 'video', false, meeting);
     } catch (err) {
       setGlobalError(err instanceof ApiError ? err.message : `No meeting found for code ${code}`);
     }
   };
+
+  handleJoinMeetingRef.current = handleJoinMeeting;
+  handleJoinByCodeRef.current = handleJoinByCode;
 
   const handleStartDirectCall = async (
     person: UserProfile,
@@ -523,6 +610,7 @@ export default function App() {
       setView('hub');
       if (user) void loadStudioData(user);
     } else if (section === 'chat') {
+      setActiveConversationId(null);
       setView('chat');
     } else if (section === 'meetings') {
       setView('meetings');
@@ -711,10 +799,88 @@ export default function App() {
   const handleLogout = async () => {
     await authApi.logout();
     setUser(null);
+    setActiveConversationId(null);
+    setActiveJoinData(null);
+    setPendingPreJoin(null);
     setView('hub');
     setSettingsOpen(false);
     setActiveCall(null);
+    navigatePath('/login', true);
   };
+
+  // Sync browser URL cleanly with current page/chat/meeting state
+  useEffect(() => {
+    if (booting) return;
+    if (popstateSyncRef.current) {
+      popstateSyncRef.current = false;
+      return;
+    }
+    if (typeof window === 'undefined') return;
+    if (window.location.pathname.includes('/calendar/callback')) return;
+
+    const currentParsed = parsePathname(window.location.pathname, window.location.search);
+
+    if (!user && view !== 'meeting' && !pendingPreJoin) {
+      if (!isAuthRouteKind(currentParsed.kind)) {
+        navigatePath('/login', true);
+      }
+      return;
+    }
+
+    let targetPath = '/';
+    if (pendingPreJoin) {
+      targetPath = `/meetings/${encodeURIComponent(pendingPreJoin.meeting.id)}/prejoin`;
+    } else if (view === 'meeting' && activeJoinData) {
+      targetPath = `/meetings/${encodeURIComponent(activeJoinData.meeting.id)}`;
+    } else if (view === 'chat') {
+      targetPath = activeConversationId
+        ? `/chats/${encodeURIComponent(activeConversationId)}`
+        : '/chats';
+    } else if (view === 'meetings') {
+      targetPath = '/meetings';
+    }
+
+    const replace = isAuthRouteKind(currentParsed.kind);
+    navigatePath(targetPath, replace);
+  }, [booting, user, view, activeConversationId, activeJoinData, pendingPreJoin]);
+
+  // Handle browser Back / Forward navigation inside authenticated & meeting views
+  useEffect(() => {
+    if (booting || (!user && !pendingPreJoin && view !== 'meeting')) return;
+    const onPopState = () => {
+      const route = parsePathname(window.location.pathname, window.location.search);
+      popstateSyncRef.current = true;
+
+      if (route.kind === 'home') {
+        setPendingPreJoin(null);
+        setView('hub');
+      } else if (route.kind === 'chats') {
+        setPendingPreJoin(null);
+        setActiveConversationId(route.conversationId || null);
+        setView('chat');
+      } else if (route.kind === 'meetings') {
+        if (route.meetingId) {
+          if (activeJoinDataRef.current?.meeting.id === route.meetingId && !route.prejoin) {
+            setPendingPreJoin(null);
+            setView('meeting');
+          } else {
+            void handleJoinMeetingRef.current?.(route.meetingId, 'video');
+          }
+        } else {
+          setPendingPreJoin(null);
+          setView('meetings');
+        }
+      } else if (route.kind === 'join' && route.code) {
+        void handleJoinByCodeRef.current?.(route.code);
+      } else if (isAuthRouteKind(route.kind) && user) {
+        setPendingPreJoin(null);
+        setView('hub');
+        navigatePath('/', true);
+      }
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, [booting, user, pendingPreJoin, view]);
 
   if (booting) {
     return (

@@ -818,9 +818,9 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
     }
   }, [chatMessages.length, drawer]);
 
-  // Fetch initial shared media & meeting conversation when admitted
+  // Fetch initial shared media & meeting conversation when admitted (requires signed-in JWT)
   useEffect(() => {
-    if (waitingStatus !== 'admitted') return;
+    if (waitingStatus !== 'admitted' || !currentUser) return;
 
     mediaApi
       .get(meeting.id)
@@ -914,6 +914,7 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
 
   // Connect /ws/meetings/{id} for moderation, media sync, polls, breakouts, recordings, captions
   useEffect(() => {
+    if (!currentUser) return;
     const sub = connectWebSocket(`/ws/meetings/${meeting.id}`, {
       onMessage: (raw) => {
         const parsed = unwrapRealtimeEvent(raw);
@@ -1002,11 +1003,11 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
   }, [meeting.id]);
 
   useEffect(() => {
-    if (waitingStatus !== 'admitted') return;
+    if (waitingStatus !== 'admitted' || !currentUser) return;
     loadParticipantsAndRequests();
     const id = window.setInterval(loadParticipantsAndRequests, 6000);
     return () => window.clearInterval(id);
-  }, [waitingStatus, loadParticipantsAndRequests]);
+  }, [waitingStatus, currentUser, loadParticipantsAndRequests]);
 
   const toggleMic = async () => {
     const room = roomRef.current;

@@ -60,7 +60,7 @@ interface ChatViewProps {
   onPresenceChange: (status: PresenceStatus) => void;
   onToggleSound: () => void;
   onLogout: () => void;
-  onSelectConversation: (conversationId: string) => void;
+  onSelectConversation: (conversationId: string | null) => void;
   onSelectPerson: (personId: string) => void;
   onStartDirectCall: (
     person: UserProfile,
@@ -221,6 +221,9 @@ export const ChatView: React.FC<ChatViewProps> = ({
   const [mobilePane, setMobilePane] = useState<'list' | 'thread'>(
     activeConversationId ? 'thread' : 'list'
   );
+  useEffect(() => {
+    setMobilePane(activeConversationId ? 'thread' : 'list');
+  }, [activeConversationId]);
   const favStorageKey = `odinmeet_fav_convs_${currentUser.id}`;
   const [favIds, setFavIds] = useState<string[]>(() => {
     try {
@@ -283,9 +286,9 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
   const activeSummary = useMemo(
     () =>
-      conversations.find((c) => c.conversation.id === activeConversationId) ||
-      conversations[0] ||
-      null,
+      activeConversationId
+        ? conversations.find((c) => c.conversation.id === activeConversationId) || null
+        : null,
     [conversations, activeConversationId]
   );
 
@@ -897,6 +900,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
         if (remaining) {
           onSelectConversation(remaining.conversation.id);
         } else {
+          onSelectConversation(null);
           setMobilePane('list');
         }
       }
@@ -1249,7 +1253,10 @@ export const ChatView: React.FC<ChatViewProps> = ({
               <div className="km-chat-head-left">
                 <button
                   type="button"
-                  onClick={() => setMobilePane('list')}
+                  onClick={() => {
+                    setMobilePane('list');
+                    onSelectConversation(null);
+                  }}
                   className="km-mobile-back-chats km-pill-secondary"
                   style={{ fontSize: 12, padding: '5px 10px' }}
                 >

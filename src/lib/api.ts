@@ -346,6 +346,15 @@ export async function silentRefresh(): Promise<AuthTokenResponse | null> {
   return refreshPromise;
 }
 
+function hasAuthMaterial(): boolean {
+  return Boolean(
+    inMemoryAccessToken ||
+      readStorage(STORAGE_KEYS.accessToken) ||
+      getStoredRefreshToken() ||
+      getSessionExpiresAt() > 0
+  );
+}
+
 export async function ensureFreshAccessToken(): Promise<string | null> {
   const now = Date.now();
   const sessionExp = getSessionExpiresAt();
@@ -360,7 +369,7 @@ export async function ensureFreshAccessToken(): Promise<string | null> {
     return current;
   }
 
-  if (getStoredRefreshToken() || !current) {
+  if (hasAuthMaterial()) {
     await silentRefresh();
   }
   return getAccessToken();
@@ -423,7 +432,12 @@ async function rawFetch(
     credentials: 'include',
   });
 
-  if (res.status === 401 && !options.skipAuthRetry && !path.startsWith('/api/v1/auth/')) {
+  if (
+    res.status === 401 &&
+    !options.skipAuthRetry &&
+    !path.startsWith('/api/v1/auth/') &&
+    hasAuthMaterial()
+  ) {
     const refreshed = await silentRefresh();
     if (refreshed?.access_token) {
       headers.set('Authorization', `Bearer ${refreshed.access_token}`);

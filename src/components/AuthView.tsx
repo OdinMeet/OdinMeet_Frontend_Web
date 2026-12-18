@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { ArrowRight, KeyRound, MailCheck, ShieldCheck, UserPlus } from 'lucide-react';
 import { ApiError, authApi, meetingsApi } from '../lib/api';
+import { navigatePath, parsePathname } from '../lib/router';
 import type { Meeting, UserProfile } from '../types/api';
 
 type AuthMode = 'login' | 'register' | 'join' | 'guest' | 'reset' | 'verify';
@@ -16,7 +17,17 @@ export const AuthView: React.FC<AuthViewProps> = ({
   onGuestPreJoin,
   initialJoinCode,
 }) => {
-  const [mode, setMode] = useState<AuthMode>(initialJoinCode ? 'join' : 'login');
+  const [mode, setMode] = useState<AuthMode>(() => {
+    if (initialJoinCode) return 'join';
+    if (typeof window === 'undefined') return 'login';
+    const parsed = parsePathname(window.location.pathname, window.location.search);
+    if (parsed.kind === 'register') return 'register';
+    if (parsed.kind === 'guest') return 'guest';
+    if (parsed.kind === 'join') return 'join';
+    if (parsed.kind === 'verify-email') return 'verify';
+    if (parsed.kind === 'reset-password') return 'reset';
+    return 'login';
+  });
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [displayName, setDisplayName] = useState('');
@@ -52,6 +63,22 @@ export const AuthView: React.FC<AuthViewProps> = ({
       .catch(() => {});
   }, []);
 
+  useEffect(() => {
+    const onPop = () => {
+      const parsed = parsePathname(window.location.pathname, window.location.search);
+      if (parsed.kind === 'register') setMode('register');
+      else if (parsed.kind === 'guest') setMode('guest');
+      else if (parsed.kind === 'join') {
+        setMode('join');
+        if (parsed.code) setJoinCode(parsed.code);
+      } else if (parsed.kind === 'verify-email') setMode('verify');
+      else if (parsed.kind === 'reset-password') setMode('reset');
+      else setMode('login');
+    };
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, []);
+
   // Handle OIDC callback, email verification, or password reset links automatically
   useEffect(() => {
     const path = window.location.pathname;
@@ -68,7 +95,7 @@ export const AuthView: React.FC<AuthViewProps> = ({
         .verifyEmail(token)
         .then((ack) => {
           setInfo(ack.message || 'Email verified! You can sign in now.');
-          window.history.replaceState({}, '', '/');
+          navigatePath('/login', true);
         })
         .catch((err) => {
           setError(err instanceof ApiError ? err.message : 'Verification failed.');
@@ -257,6 +284,13 @@ export const AuthView: React.FC<AuthViewProps> = ({
                   setMode(id);
                   setError(null);
                   setInfo(null);
+                  if (id === 'login') navigatePath('/login');
+                  else if (id === 'register') navigatePath('/register');
+                  else if (id === 'guest') navigatePath('/guest');
+                  else {
+                    const cleanCode = joinCode.trim().toUpperCase();
+                    navigatePath(cleanCode ? `/join/${encodeURIComponent(cleanCode)}` : '/join');
+                  }
                 }}
                 style={{
                   border: 'none',
