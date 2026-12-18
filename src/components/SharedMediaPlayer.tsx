@@ -45,12 +45,16 @@ function formatTimeMs(ms: number): string {
   return `${mins}:${String(secs).padStart(2, '0')}`;
 }
 
-function getExpectedPositionMs(session: MediaSession, knownDurationMs?: number): number {
+function getExpectedPositionMs(
+  session: MediaSession,
+  knownDurationMs?: number,
+  clockSkewMs = 0
+): number {
   let pos = Math.max(0, session.position_ms || 0);
   if (session.is_playing) {
     const updatedMs = Date.parse(session.updated_at);
     if (Number.isFinite(updatedMs)) {
-      const elapsed = Math.max(0, Date.now() - updatedMs);
+      const elapsed = Math.max(0, Date.now() - clockSkewMs - updatedMs);
       pos += elapsed * (session.playback_rate || 1);
     }
   }
@@ -89,7 +93,8 @@ function extractYouTubeId(urlObj: URL): string | null {
 function classifyMediaSource(
   rawUrl: string,
   mediaType: MediaSession['media_type'],
-  forceKind?: 'video' | 'iframe'
+  forceKind?: 'video' | 'iframe',
+  initialAutoplay = false
 ): ResolvedSource {
   const normalized = normalizeMediaUrl(rawUrl);
 
@@ -104,6 +109,9 @@ function classifyMediaSource(
     parsed = null;
   }
 
+  const apNum = initialAutoplay ? '1' : '0';
+  const apBool = initialAutoplay ? 'true' : 'false';
+
   if (parsed) {
     const host = parsed.hostname.toLowerCase().replace(/^www\./, '');
     const path = parsed.pathname;
@@ -111,9 +119,11 @@ function classifyMediaSource(
     // 1. YouTube (single OdinMeet controller bar with controls=0 & JS API sync)
     const ytId = extractYouTubeId(parsed);
     if (ytId) {
+      const originParam =
+        typeof window !== 'undefined' ? `&origin=${encodeURIComponent(window.location.origin)}` : '';
       return {
         kind: 'youtube',
-        src: `https://www.youtube.com/embed/${encodeURIComponent(ytId)}?autoplay=1&controls=0&enablejsapi=1&modestbranding=1&rel=0&playsinline=1`,
+        src: `https://www.youtube.com/embed/${encodeURIComponent(ytId)}?autoplay=${apNum}&controls=0&enablejsapi=1&disablekb=1&modestbranding=1&rel=0&playsinline=1${originParam}`,
         embedId: ytId,
         originalUrl: normalized,
       };
@@ -125,7 +135,7 @@ function classifyMediaSource(
       if (match?.[1]) {
         return {
           kind: 'iframe',
-          src: `https://player.vimeo.com/video/${match[1]}?autoplay=1`,
+          src: `https://player.vimeo.com/video/${match[1]}?autoplay=${apNum}`,
           originalUrl: normalized,
         };
       }
@@ -140,7 +150,7 @@ function classifyMediaSource(
       if (dmMatch?.[1]) {
         return {
           kind: 'iframe',
-          src: `https://www.dailymotion.com/embed/video/${dmMatch[1]}?autoplay=1`,
+          src: `https://www.dailymotion.com/embed/video/${dmMatch[1]}?autoplay=${apNum}`,
           originalUrl: normalized,
         };
       }
@@ -152,7 +162,7 @@ function classifyMediaSource(
       if (id) {
         return {
           kind: 'iframe',
-          src: `https://www.loom.com/embed/${encodeURIComponent(id)}?autoplay=1`,
+          src: `https://www.loom.com/embed/${encodeURIComponent(id)}?autoplay=${apNum}`,
           originalUrl: normalized,
         };
       }
@@ -164,7 +174,7 @@ function classifyMediaSource(
       if (id) {
         return {
           kind: 'iframe',
-          src: `https://streamable.com/e/${encodeURIComponent(id)}?autoplay=1`,
+          src: `https://streamable.com/e/${encodeURIComponent(id)}?autoplay=${apNum}`,
           originalUrl: normalized,
         };
       }
@@ -189,14 +199,14 @@ function classifyMediaSource(
       if (parts[0] === 'videos' && parts[1]) {
         return {
           kind: 'iframe',
-          src: `https://player.twitch.tv/?video=${encodeURIComponent(parts[1])}&parent=${encodeURIComponent(parent)}&autoplay=true`,
+          src: `https://player.twitch.tv/?video=${encodeURIComponent(parts[1])}&parent=${encodeURIComponent(parent)}&autoplay=${apBool}`,
           originalUrl: normalized,
         };
       }
       if (parts[0] && host === 'twitch.tv') {
         return {
           kind: 'iframe',
-          src: `https://player.twitch.tv/?channel=${encodeURIComponent(parts[0])}&parent=${encodeURIComponent(parent)}&autoplay=true`,
+          src: `https://player.twitch.tv/?channel=${encodeURIComponent(parts[0])}&parent=${encodeURIComponent(parent)}&autoplay=${apBool}`,
           originalUrl: normalized,
         };
       }
@@ -208,7 +218,7 @@ function classifyMediaSource(
       if (id) {
         return {
           kind: 'iframe',
-          src: `https://fast.wistia.net/embed/iframe/${encodeURIComponent(id)}?autoPlay=true`,
+          src: `https://fast.wistia.net/embed/iframe/${encodeURIComponent(id)}?autoPlay=${apBool}`,
           originalUrl: normalized,
         };
       }
@@ -282,30 +292,79 @@ export const SharedMediaPlayer: React.FC<SharedMediaPlayerProps> = ({
     getExpectedPositionMs(session, session.duration_ms || 0)
   );
   const [draggingSeekMs, setDraggingSeekMs] = useState<number | null>(null);
+  const [embedAutoplay, setEmbedAutoplay] = useState<boolean>(session.is_playing);
   const ytDurationRef = useRef<number>(0);
+  const ytReadyRef = useRef<boolean>(false);
+  const ytCurrentTimeRef = useRef<{ posMs: number; updatedAtMs: number } | null>(null);
+  const lastMediaUrlRef = useRef<string>(session.media_url);
+  const sessionRef = useRef<MediaSession>(session);
+  const canControlRef = useRef<boolean>(canControl);
+  const draggingSeekRef = useRef<number | null>(draggingSeekMs);
+  const clockSkewMsRef = useRef<number>(0);
+  const anchorRef = useRef<{
+    revision: number;
+    mediaUrl: string;
+    basePosMs: number;
+    anchoredAtMs: number;
+    isPlaying: boolean;
+    rate: number;
+  } | null>(null);
+  const lastAppliedRevisionRef = useRef<{ revision: number; mediaUrl: string } | null>(null);
   const volumeRef = useRef(volume);
   const mutedRef = useRef(muted);
   const mutedForAutoplayRef = useRef(mutedForAutoplay);
   const knownDurationRef = useRef(knownDurationMs);
 
+  sessionRef.current = session;
+  canControlRef.current = canControl;
+  draggingSeekRef.current = draggingSeekMs;
   volumeRef.current = volume;
   mutedRef.current = muted;
   mutedForAutoplayRef.current = mutedForAutoplay;
   knownDurationRef.current = knownDurationMs;
 
   useEffect(() => {
+    if (lastMediaUrlRef.current !== session.media_url) {
+      lastMediaUrlRef.current = session.media_url;
+      setEmbedAutoplay(session.is_playing);
+    }
     setForceMode(undefined);
     setMutedForAutoplay(false);
     setFallbackNotice(null);
     setDraggingSeekMs(null);
     setKnownDurationMs(session.duration_ms || 0);
     ytDurationRef.current = 0;
-  }, [session.media_url, session.media_type, session.duration_ms]);
+    ytReadyRef.current = false;
+    ytCurrentTimeRef.current = null;
+    lastAppliedRevisionRef.current = null;
+  }, [session.media_url, session.media_type]);
+
+  useEffect(() => {
+    if (session.duration_ms && session.duration_ms > 0) {
+      setKnownDurationMs((prev) => (prev > 0 ? prev : session.duration_ms || 0));
+    }
+  }, [session.duration_ms]);
 
   const resolved = useMemo(
-    () => classifyMediaSource(session.media_url, session.media_type, forceMode),
-    [session.media_url, session.media_type, forceMode]
+    () => classifyMediaSource(session.media_url, session.media_type, forceMode, embedAutoplay),
+    [session.media_url, session.media_type, forceMode, embedAutoplay]
   );
+
+  // Compute expected synced position using local clock-skew-free anchor once a live update arrives
+  const getAnchoredPositionMs = useCallback((s: MediaSession): number => {
+    const anchor = anchorRef.current;
+    const dur = knownDurationRef.current > 0 ? knownDurationRef.current : s.duration_ms || 0;
+    if (anchor && anchor.revision === s.revision && anchor.mediaUrl === s.media_url) {
+      let pos = anchor.basePosMs;
+      if (anchor.isPlaying) {
+        const elapsed = Math.max(0, Date.now() - anchor.anchoredAtMs);
+        pos += elapsed * (anchor.rate || 1);
+      }
+      if (dur > 0) pos = Math.min(pos, dur);
+      return Math.max(0, pos);
+    }
+    return getExpectedPositionMs(s, dur, clockSkewMsRef.current);
+  }, []);
 
   // Apply local volume & mute settings to active HTML5 media or YouTube iframe
   useEffect(() => {
@@ -314,7 +373,7 @@ export const SharedMediaPlayer: React.FC<SharedMediaPlayerProps> = ({
       el.volume = volume;
       el.muted = muted || mutedForAutoplay;
     }
-    if (resolved.kind === 'youtube' && iframeRef.current?.contentWindow) {
+    if (resolved.kind === 'youtube' && ytReadyRef.current && iframeRef.current?.contentWindow) {
       const win = iframeRef.current.contentWindow;
       const send = (func: string, args: unknown[] = []) => {
         win.postMessage(JSON.stringify({ event: 'command', func, args }), '*');
@@ -335,8 +394,17 @@ export const SharedMediaPlayer: React.FC<SharedMediaPlayerProps> = ({
     if (el && Number.isFinite(el.currentTime) && el.readyState >= 1) {
       return Math.round(el.currentTime * 1000);
     }
-    return Math.round(getExpectedPositionMs(session, knownDurationMs));
-  }, [resolved.kind, session, knownDurationMs]);
+    if (resolved.kind === 'youtube' && ytCurrentTimeRef.current) {
+      const sample = ytCurrentTimeRef.current;
+      const age = sessionRef.current.is_playing
+        ? Math.max(0, Date.now() - sample.updatedAtMs) * (sessionRef.current.playback_rate || 1)
+        : 0;
+      const est = sample.posMs + age;
+      const dur = knownDurationRef.current;
+      return Math.round(dur > 0 ? Math.min(est, dur) : est);
+    }
+    return Math.round(getAnchoredPositionMs(sessionRef.current));
+  }, [resolved.kind, getAnchoredPositionMs]);
 
   // Sync HTMLVideoElement / HTMLAudioElement playback with server session state
   const applyHtmlMediaSync = useCallback(
@@ -344,12 +412,14 @@ export const SharedMediaPlayer: React.FC<SharedMediaPlayerProps> = ({
       if (resolved.kind !== 'video' && resolved.kind !== 'audio') return;
       const el = resolved.kind === 'video' ? videoRef.current : audioRef.current;
       if (!el) return;
+      const s = sessionRef.current;
 
-      const targetMs = getExpectedPositionMs(session, knownDurationRef.current);
+      const targetMs = getAnchoredPositionMs(s);
       const targetSec = targetMs / 1000;
-      const thresholdSec = forceSeek || !session.is_playing ? 0.35 : 1.4;
+      const thresholdSec = forceSeek ? 0.5 : s.is_playing ? 1.5 : 0.45;
 
       if (
+        el.readyState >= 1 &&
         Number.isFinite(el.currentTime) &&
         Math.abs(el.currentTime - targetSec) > thresholdSec
       ) {
@@ -360,94 +430,198 @@ export const SharedMediaPlayer: React.FC<SharedMediaPlayerProps> = ({
         }
       }
 
-      el.playbackRate = session.playback_rate || 1;
+      el.playbackRate = s.playback_rate || 1;
       el.volume = volumeRef.current;
       el.muted = mutedRef.current || mutedForAutoplayRef.current;
 
-      if (session.is_playing) {
-        void el.play().catch(() => {
-          // Browser autoplay policy blocked unmuted autoplay: mute locally and play so sync stays intact
-          el.muted = true;
-          setMutedForAutoplay(true);
-          void el.play().catch(() => {});
-        });
-      } else {
+      if (s.is_playing) {
+        if (el.paused) {
+          void el.play().catch(() => {
+            // Browser autoplay policy blocked unmuted autoplay: mute locally and play so sync stays intact
+            el.muted = true;
+            setMutedForAutoplay(true);
+            void el.play().catch(() => {});
+          });
+        }
+      } else if (!el.paused) {
         el.pause();
       }
     },
-    [resolved.kind, session]
+    [resolved.kind, getAnchoredPositionMs]
   );
 
-  useEffect(() => {
-    applyHtmlMediaSync(true);
-  }, [
-    applyHtmlMediaSync,
-    session.revision,
-    session.is_playing,
-    session.position_ms,
-    session.playback_rate,
-    resolved.src,
-  ]);
+  // Sync YouTube IFrame API via postMessage (only seeks when drift exceeds threshold)
+  const syncYouTubePlayer = useCallback(
+    (forceSeek = false) => {
+      if (resolved.kind !== 'youtube' || !ytReadyRef.current || !iframeRef.current?.contentWindow) {
+        return;
+      }
+      const s = sessionRef.current;
+      const win = iframeRef.current.contentWindow;
+      const sendCmd = (func: string, args: unknown[] = []) => {
+        win.postMessage(JSON.stringify({ event: 'command', func, args }), '*');
+      };
 
-  // Sync YouTube IFrame API via postMessage
-  const syncYouTubePlayer = useCallback(() => {
-    if (resolved.kind !== 'youtube' || !iframeRef.current?.contentWindow) return;
-    const win = iframeRef.current.contentWindow;
-    const sendCmd = (func: string, args: unknown[] = []) => {
-      win.postMessage(JSON.stringify({ event: 'command', func, args }), '*');
+      const targetMs = getAnchoredPositionMs(s);
+      const targetSec = Math.floor(targetMs / 1000);
+      const liveYtMs = ytCurrentTimeRef.current
+        ? ytCurrentTimeRef.current.posMs +
+          (s.is_playing
+            ? Math.max(0, Date.now() - ytCurrentTimeRef.current.updatedAtMs) * (s.playback_rate || 1)
+            : 0)
+        : null;
+      const driftMs = liveYtMs !== null ? Math.abs(liveYtMs - targetMs) : null;
+      const seekThresholdMs = forceSeek ? 900 : s.is_playing ? 1800 : 800;
+      const shouldSeek =
+        driftMs === null ? targetMs > 1000 || forceSeek : driftMs > seekThresholdMs;
+
+      sendCmd('setPlaybackRate', [s.playback_rate || 1]);
+      if (shouldSeek) {
+        sendCmd('seekTo', [targetSec, true]);
+        ytCurrentTimeRef.current = { posMs: targetMs, updatedAtMs: Date.now() };
+      }
+      sendCmd(s.is_playing ? 'playVideo' : 'pauseVideo');
+      sendCmd(mutedRef.current || mutedForAutoplayRef.current ? 'mute' : 'unMute');
+      sendCmd('setVolume', [Math.round(volumeRef.current * 100)]);
+    },
+    [resolved.kind, getAnchoredPositionMs]
+  );
+
+  // Apply authoritative session changes ONCE per revision (no duplicate seeks on re-renders)
+  useEffect(() => {
+    const prev = lastAppliedRevisionRef.current;
+    if (prev && prev.revision === session.revision && prev.mediaUrl === session.media_url) {
+      return;
+    }
+
+    const isLiveTransition = prev !== null && prev.mediaUrl === session.media_url;
+    const updatedMs = Date.parse(session.updated_at);
+    if (isLiveTransition && Number.isFinite(updatedMs)) {
+      clockSkewMsRef.current = Date.now() - updatedMs;
+    }
+
+    anchorRef.current = {
+      revision: session.revision,
+      mediaUrl: session.media_url,
+      basePosMs: Math.max(0, session.position_ms || 0),
+      anchoredAtMs: isLiveTransition
+        ? Date.now()
+        : Number.isFinite(updatedMs)
+          ? updatedMs + clockSkewMsRef.current
+          : Date.now(),
+      isPlaying: session.is_playing,
+      rate: session.playback_rate || 1,
     };
-    const targetSec = Math.floor(
-      getExpectedPositionMs(session, knownDurationRef.current) / 1000
-    );
-    sendCmd('setPlaybackRate', [session.playback_rate || 1]);
-    sendCmd('seekTo', [targetSec, true]);
-    sendCmd(session.is_playing ? 'playVideo' : 'pauseVideo');
-    sendCmd(mutedRef.current || mutedForAutoplayRef.current ? 'mute' : 'unMute');
-    sendCmd('setVolume', [Math.round(volumeRef.current * 100)]);
-  }, [resolved.kind, session]);
 
-  useEffect(() => {
-    syncYouTubePlayer();
+    lastAppliedRevisionRef.current = {
+      revision: session.revision,
+      mediaUrl: session.media_url,
+    };
+
+    const forceSeek = !isLiveTransition;
+    applyHtmlMediaSync(forceSeek);
+    syncYouTubePlayer(forceSeek);
   }, [
-    syncYouTubePlayer,
     session.revision,
+    session.media_url,
     session.is_playing,
     session.position_ms,
     session.playback_rate,
+    session.updated_at,
+    resolved.src,
+    applyHtmlMediaSync,
+    syncYouTubePlayer,
   ]);
 
-  // Listen to YouTube IFrame API duration / time updates
+  // Listen to YouTube IFrame API onReady, onStateChange, duration & time updates
   useEffect(() => {
     if (resolved.kind !== 'youtube') return;
+    ytReadyRef.current = false;
+
+    const sendListening = () => {
+      if (iframeRef.current?.contentWindow) {
+        iframeRef.current.contentWindow.postMessage(
+          JSON.stringify({ event: 'listening' }),
+          '*'
+        );
+      }
+    };
+    const retryId = window.setInterval(() => {
+      if (ytReadyRef.current) {
+        window.clearInterval(retryId);
+        return;
+      }
+      sendListening();
+    }, 300);
+
     const onMessage = (e: MessageEvent) => {
       if (typeof e.data !== 'string') return;
       try {
         const msg = JSON.parse(e.data) as {
           event?: string;
-          info?: { duration?: number; currentTime?: number };
+          info?:
+            | number
+            | { duration?: number; currentTime?: number; playerState?: number };
         };
-        if (msg.event === 'infoDelivery' && msg.info) {
+
+        if (msg.event === 'onReady') {
+          ytReadyRef.current = true;
+          window.clearInterval(retryId);
+          syncYouTubePlayer(true);
+          return;
+        }
+
+        const enforceState = (playerState: number) => {
+          const s = sessionRef.current;
+          const win = iframeRef.current?.contentWindow;
+          if (!win) return;
+          // Enforce server pause state if autoplay/seekTo accidentally starts playback
+          if (!s.is_playing && playerState === 1) {
+            win.postMessage(JSON.stringify({ event: 'command', func: 'pauseVideo', args: [] }), '*');
+          } else if (s.is_playing && !canControlRef.current && playerState === 2) {
+            win.postMessage(JSON.stringify({ event: 'command', func: 'playVideo', args: [] }), '*');
+          }
+        };
+
+        if (msg.event === 'onStateChange' && typeof msg.info === 'number') {
+          enforceState(msg.info);
+          return;
+        }
+
+        if (msg.event === 'infoDelivery' && msg.info && typeof msg.info === 'object') {
           if (typeof msg.info.duration === 'number' && msg.info.duration > 0) {
             const durMs = Math.round(msg.info.duration * 1000);
             ytDurationRef.current = durMs;
             setKnownDurationMs((prev) => (prev > 0 ? prev : durMs));
           }
-          if (typeof msg.info.currentTime === 'number' && draggingSeekMs === null) {
-            setDisplayPosMs(Math.round(msg.info.currentTime * 1000));
+          if (typeof msg.info.currentTime === 'number') {
+            const posMs = Math.round(msg.info.currentTime * 1000);
+            ytCurrentTimeRef.current = { posMs, updatedAtMs: Date.now() };
+            if (draggingSeekRef.current === null) {
+              setDisplayPosMs(posMs);
+            }
+          }
+          if (typeof msg.info.playerState === 'number') {
+            enforceState(msg.info.playerState);
           }
         }
       } catch {
         // ignore unrelated postMessages
       }
     };
+
     window.addEventListener('message', onMessage);
-    return () => window.removeEventListener('message', onMessage);
-  }, [resolved.kind, draggingSeekMs]);
+    return () => {
+      window.clearInterval(retryId);
+      window.removeEventListener('message', onMessage);
+    };
+  }, [resolved.kind, resolved.src, syncYouTubePlayer]);
 
   // Smooth live timeline readout tick
   useEffect(() => {
     if (draggingSeekMs !== null) return;
     const tick = () => {
+      const s = sessionRef.current;
       const el =
         resolved.kind === 'video'
           ? videoRef.current
@@ -460,14 +634,20 @@ export const SharedMediaPlayer: React.FC<SharedMediaPlayerProps> = ({
       }
       if (el && el.readyState >= 1) {
         setDisplayPosMs(Math.round(el.currentTime * 1000));
+      } else if (resolved.kind === 'youtube' && ytCurrentTimeRef.current) {
+        const sample = ytCurrentTimeRef.current;
+        const est = s.is_playing
+          ? sample.posMs + Math.max(0, Date.now() - sample.updatedAtMs) * (s.playback_rate || 1)
+          : sample.posMs;
+        setDisplayPosMs(Math.round(est));
       } else {
-        setDisplayPosMs(Math.round(getExpectedPositionMs(session, knownDurationMs)));
+        setDisplayPosMs(Math.round(getAnchoredPositionMs(s)));
       }
     };
     tick();
     const id = window.setInterval(tick, 250);
     return () => window.clearInterval(id);
-  }, [resolved.kind, session, knownDurationMs, draggingSeekMs]);
+  }, [resolved.kind, draggingSeekMs, getAnchoredPositionMs]);
 
   // Track Fullscreen API state
   useEffect(() => {
@@ -848,30 +1028,44 @@ export const SharedMediaPlayer: React.FC<SharedMediaPlayerProps> = ({
         )}
 
         {(resolved.kind === 'youtube' || resolved.kind === 'iframe') && (
-          <iframe
-            key={resolved.src}
-            ref={iframeRef}
-            src={resolved.src}
-            title={session.title || 'Shared Meeting Media'}
-            onLoad={() => {
-              if (resolved.kind === 'youtube' && iframeRef.current?.contentWindow) {
-                iframeRef.current.contentWindow.postMessage(
-                  JSON.stringify({ event: 'listening' }),
-                  '*'
-                );
-                syncYouTubePlayer();
-              }
-            }}
-            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"
-            allowFullScreen
-            style={{
-              width: '100%',
-              height: '100%',
-              minHeight: 280,
-              border: 'none',
-              display: 'block',
-            }}
-          />
+          <div style={{ position: 'relative', width: '100%', height: '100%', minHeight: 280 }}>
+            <iframe
+              key={resolved.src}
+              ref={iframeRef}
+              src={resolved.src}
+              title={session.title || 'Shared Meeting Media'}
+              onLoad={() => {
+                if (resolved.kind === 'youtube' && iframeRef.current?.contentWindow) {
+                  iframeRef.current.contentWindow.postMessage(
+                    JSON.stringify({ event: 'listening' }),
+                    '*'
+                  );
+                }
+              }}
+              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"
+              allowFullScreen
+              style={{
+                width: '100%',
+                height: '100%',
+                minHeight: 280,
+                border: 'none',
+                display: 'block',
+                pointerEvents: resolved.kind === 'youtube' ? 'none' : 'auto',
+              }}
+            />
+            {resolved.kind === 'youtube' && (
+              <div
+                onClick={canControl ? handleTogglePlayPause : undefined}
+                aria-hidden="true"
+                style={{
+                  position: 'absolute',
+                  inset: 0,
+                  cursor: canControl ? 'pointer' : 'default',
+                  background: 'transparent',
+                }}
+              />
+            )}
+          </div>
         )}
       </div>
 

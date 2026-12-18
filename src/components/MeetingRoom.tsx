@@ -590,6 +590,22 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
   const [mediaUrlInput, setMediaUrlInput] = useState('');
   const [mediaTypeInput, setMediaTypeInput] = useState<MediaType>('video');
   const [sharedMedia, setSharedMedia] = useState<MediaSession | null>(null);
+  const sharedMediaRef = useRef<MediaSession | null>(null);
+  sharedMediaRef.current = sharedMedia;
+
+  const applyIncomingMediaSession = useCallback((incoming: MediaSession | null) => {
+    if (!incoming) {
+      setSharedMedia(null);
+      return;
+    }
+    setSharedMedia((prev) => {
+      if (!prev) return incoming;
+      if (prev.id === incoming.id && incoming.revision <= prev.revision) {
+        return prev;
+      }
+      return incoming;
+    });
+  }, []);
 
   // Studio Panels refresh signals
   const [pollsSignal, setPollsSignal] = useState(0);
@@ -678,9 +694,9 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
               data?: MediaSession;
             };
             if (parsed.type === 'media_state_updated' && parsed.data) {
-              setSharedMedia(parsed.data);
+              applyIncomingMediaSession(parsed.data);
             } else if (parsed.type === 'media_cleared' || parsed.type === 'media_state_cleared') {
-              setSharedMedia(null);
+              applyIncomingMediaSession(null);
             }
           } catch {
             // Ignore malformed frame
@@ -824,7 +840,7 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
 
     mediaApi
       .get(meeting.id)
-      .then((m) => setSharedMedia(m))
+      .then((m) => applyIncomingMediaSession(m))
       .catch(() => {});
 
     meetingsApi
@@ -922,9 +938,9 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
         const { type, data } = parsed;
 
         if (type === 'media_state_updated' && data.session) {
-          setSharedMedia(data.session as MediaSession);
+          applyIncomingMediaSession(data.session as MediaSession);
         } else if (type === 'media_cleared' || type === 'media_state_cleared') {
-          setSharedMedia(null);
+          applyIncomingMediaSession(null);
         } else if (type === 'poll_updated') {
           setPollsSignal((n) => n + 1);
         } else if (type === 'breakout_updated') {
@@ -1206,9 +1222,9 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
         media_url: normalized,
         media_type: mediaTypeInput,
         autoplay: true,
-        expected_revision: sharedMedia?.revision,
+        expected_revision: sharedMediaRef.current?.revision,
       });
-      setSharedMedia(session);
+      applyIncomingMediaSession(session);
       setMediaUrlInput('');
       setShowMediaPanel(false);
       setError(null);
@@ -1244,15 +1260,16 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
     positionMs?: number,
     playbackRate?: number
   ) => {
-    if (!sharedMedia) return;
+    const current = sharedMediaRef.current;
+    if (!current) return;
     try {
       const updated = await mediaApi.control(meeting.id, {
         action,
         position_ms: positionMs,
         playback_rate: playbackRate,
-        expected_revision: sharedMedia.revision,
+        expected_revision: current.revision,
       });
-      setSharedMedia(updated);
+      applyIncomingMediaSession(updated);
     } catch (err) {
       if (err instanceof ApiError && (err.status === 412 || err.status === 409)) {
         const fresh = await mediaApi.get(meeting.id).catch(() => null);
@@ -1265,7 +1282,7 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
               playback_rate: playbackRate,
               expected_revision: fresh.revision,
             });
-            setSharedMedia(retried);
+            applyIncomingMediaSession(retried);
             return;
           } catch {
             // fall through
