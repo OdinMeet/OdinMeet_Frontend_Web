@@ -129,12 +129,46 @@ export const MeetingPreJoin: React.FC<MeetingPreJoinProps> = ({
     const startCam = async () => {
       stopCamStream();
       try {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          video: selectedVideoId
-            ? { deviceId: { exact: selectedVideoId }, width: { ideal: 1280 }, height: { ideal: 720 } }
-            : { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: 'user' },
-          audio: false,
-        });
+        const attempts: MediaStreamConstraints[] = selectedVideoId
+          ? [
+              {
+                video: {
+                  deviceId: { exact: selectedVideoId },
+                  width: { ideal: 1280 },
+                  height: { ideal: 720 },
+                },
+                audio: false,
+              },
+              { video: { deviceId: { ideal: selectedVideoId } }, audio: false },
+              { video: true, audio: false },
+            ]
+          : [
+              {
+                video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: 'user' },
+                audio: false,
+              },
+              { video: { width: { ideal: 640 }, height: { ideal: 480 } }, audio: false },
+              { video: true, audio: false },
+            ];
+
+        let stream: MediaStream | null = null;
+        let lastErr: unknown = null;
+        for (const constraints of attempts) {
+          try {
+            stream = await navigator.mediaDevices.getUserMedia(constraints);
+            break;
+          } catch (err) {
+            lastErr = err;
+            const msg = err instanceof Error ? err.message.toLowerCase() : '';
+            const name = err instanceof Error ? err.name : '';
+            const isConstraintErr =
+              name === 'OverconstrainedError' ||
+              name === 'TypeError' ||
+              msg.includes('constraint');
+            if (!isConstraintErr) break;
+          }
+        }
+        if (!stream) throw lastErr || new Error('Unable to access camera.');
         if (cancelled) {
           stream.getTracks().forEach((t) => t.stop());
           return;

@@ -80,6 +80,13 @@ import {
 import { BreakoutsPanel, PollsPanel, RecordingsPanel } from './MeetingPanels';
 import { GiphyPicker } from './GiphyPicker';
 import { SharedMediaPlayer, normalizeMediaUrl } from './SharedMediaPlayer';
+import {
+  shouldUseNativeLiveKit,
+  tauriInvoke,
+  tauriListen,
+  type NativeParticipantInfo,
+  type NativeVideoFrameEvent,
+} from '../lib/tauriLivekit';
 
 type DrawerTab = 'chat' | 'participants' | 'polls' | 'breakouts' | 'recordings';
 type MeetingViewLayout = 'gallery' | 'spotlight' | 'sidebar';
@@ -271,6 +278,143 @@ const ParticipantTile: React.FC<ParticipantTileProps> = ({
       </div>
 
       {/* Mic status badge */}
+      <div
+        style={{
+          position: 'absolute',
+          right: compact ? 6 : 10,
+          bottom: compact ? 6 : 10,
+          width: compact ? 22 : 28,
+          height: compact ? 22 : 28,
+          borderRadius: 9999,
+          background: isSpeaking ? 'var(--speaker-ring)' : 'rgba(17, 21, 18, 0.76)',
+          color: isSpeaking ? '#0C181F' : '#ffffff',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+        }}
+        aria-label={isMicOn ? 'Microphone on' : 'Microphone muted'}
+      >
+        {isMicOn ? <Mic size={compact ? 11 : 14} /> : <MicOff size={compact ? 11 : 14} />}
+      </div>
+    </div>
+  );
+};
+
+interface NativeParticipantTileProps {
+  participant: NativeParticipantInfo;
+  frame?: NativeVideoFrameEvent;
+  isSpeaking: boolean;
+  compact?: boolean;
+  isPinned?: boolean;
+  onClick?: () => void;
+}
+
+const NativeParticipantTile: React.FC<NativeParticipantTileProps> = ({
+  participant,
+  frame,
+  isSpeaking,
+  compact = false,
+  isPinned = false,
+  onClick,
+}) => {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const showVideo = Boolean(frame && !participant.is_cam_muted && frame.width > 0 && frame.height > 0);
+  const isMicOn = !participant.is_mic_muted;
+  const displayName = participant.name || participant.identity || 'Participant';
+
+  useEffect(() => {
+    if (!showVideo || !frame || !canvasRef.current) return;
+    const canvas = canvasRef.current;
+    if (canvas.width !== frame.width || canvas.height !== frame.height) {
+      canvas.width = frame.width;
+      canvas.height = frame.height;
+    }
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    try {
+      const binary = atob(frame.rgba_b64);
+      const expectedLen = frame.width * frame.height * 4;
+      if (binary.length !== expectedLen) return;
+      const bytes = new Uint8ClampedArray(expectedLen);
+      for (let i = 0; i < expectedLen; i += 1) {
+        bytes[i] = binary.charCodeAt(i);
+      }
+      ctx.putImageData(new ImageData(bytes, frame.width, frame.height), 0, 0);
+    } catch {
+      // Ignore malformed video frame
+    }
+  }, [frame, showVideo]);
+
+  return (
+    <div
+      onClick={onClick}
+      style={{
+        position: 'relative',
+        borderRadius: compact ? 12 : 16,
+        overflow: 'hidden',
+        background: '#171b18',
+        border: isSpeaking
+          ? '2px solid var(--speaker-ring)'
+          : isPinned
+            ? '2px solid rgba(209, 176, 90, 0.7)'
+            : '1px solid rgba(255,255,255,0.08)',
+        boxShadow: isSpeaking ? '0 0 0 1px rgba(209, 176, 90, 0.35)' : 'none',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        width: compact ? 148 : '100%',
+        height: compact ? 92 : '100%',
+        minHeight: compact ? 92 : 210,
+        flexShrink: 0,
+        cursor: onClick ? 'pointer' : 'default',
+      }}
+    >
+      <canvas
+        ref={canvasRef}
+        style={{
+          width: '100%',
+          height: '100%',
+          objectFit: 'cover',
+          display: showVideo ? 'block' : 'none',
+          transform: participant.is_local ? 'scaleX(-1)' : 'none',
+        }}
+      />
+      {!showVideo && (
+        <div
+          style={{
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            gap: compact ? 4 : 10,
+          }}
+        >
+          <Avatar name={displayName} size={compact ? 38 : 72} />
+        </div>
+      )}
+
+      <div
+        style={{
+          position: 'absolute',
+          left: compact ? 6 : 10,
+          bottom: compact ? 6 : 10,
+          maxWidth: compact ? 'calc(100% - 40px)' : 'calc(100% - 56px)',
+          overflow: 'hidden',
+          textOverflow: 'ellipsis',
+          whiteSpace: 'nowrap',
+          padding: compact ? '2px 7px' : '4px 10px',
+          borderRadius: 8,
+          background: 'rgba(17, 21, 18, 0.76)',
+          backdropFilter: 'blur(6px)',
+          color: '#ffffff',
+          fontSize: compact ? 10.5 : 12,
+          fontWeight: 500,
+        }}
+      >
+        {displayName}
+        {participant.is_local ? ' (You)' : ''}
+        {!compact && isSpeaking ? ' • Speaking' : ''}
+      </div>
+
       <div
         style={{
           position: 'absolute',
@@ -500,10 +644,13 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
   });
 
   // LiveKit state
+  const usingNativeLk = useMemo(() => shouldUseNativeLiveKit(), []);
   const roomRef = useRef<Room | null>(null);
   const audioContainerRef = useRef<HTMLDivElement>(null);
   const [connected, setConnected] = useState(false);
   const [participants, setParticipants] = useState<Participant[]>([]);
+  const [nativeParticipants, setNativeParticipants] = useState<NativeParticipantInfo[]>([]);
+  const [nativeFrames, setNativeFrames] = useState<Record<string, NativeVideoFrameEvent>>({});
   const [activeSpeakerIds, setActiveSpeakerIds] = useState<Set<string>>(new Set());
   const initialMediaRef = useRef({
     mic: initialMicEnabled,
@@ -526,31 +673,39 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
     if (leftOnceRef.current) return;
     leftOnceRef.current = true;
     try {
-      roomRef.current?.localParticipant.trackPublications.forEach((pub) => {
-        pub.track?.stop();
-      });
-      await roomRef.current?.disconnect().catch(() => {});
+      if (usingNativeLk) {
+        await tauriInvoke('lk_disconnect').catch(() => {});
+      } else {
+        roomRef.current?.localParticipant.trackPublications.forEach((pub) => {
+          pub.track?.stop();
+        });
+        await roomRef.current?.disconnect().catch(() => {});
+      }
     } catch {
       // Ignore disconnect errors
     }
     await meetingsApi.leave(meeting.id, joinData.guest_token).catch(() => {});
     onLeave();
-  }, [joinData.guest_token, meeting.id, onLeave]);
+  }, [joinData.guest_token, meeting.id, onLeave, usingNativeLk]);
 
   const performEndForAll = useCallback(async () => {
     if (leftOnceRef.current) return;
     leftOnceRef.current = true;
     try {
-      roomRef.current?.localParticipant.trackPublications.forEach((pub) => {
-        pub.track?.stop();
-      });
-      await roomRef.current?.disconnect().catch(() => {});
+      if (usingNativeLk) {
+        await tauriInvoke('lk_disconnect').catch(() => {});
+      } else {
+        roomRef.current?.localParticipant.trackPublications.forEach((pub) => {
+          pub.track?.stop();
+        });
+        await roomRef.current?.disconnect().catch(() => {});
+      }
     } catch {
       // Ignore disconnect errors
     }
     await meetingsApi.end(meeting.id).catch(() => meetingsApi.leave(meeting.id, joinData.guest_token).catch(() => {}));
     onLeave();
-  }, [joinData.guest_token, meeting.id, onLeave]);
+  }, [joinData.guest_token, meeting.id, onLeave, usingNativeLk]);
 
   useEffect(() => {
     const onUnload = () => {
@@ -634,6 +789,132 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
   // Connect LiveKit Room (re-runs on breakout switch)
   useEffect(() => {
     if (waitingStatus !== 'admitted' || !activeRoomTarget.token) return;
+
+    if (usingNativeLk) {
+      let cancelled = false;
+      const unsubs: Array<() => void> = [];
+
+      const connectNative = async () => {
+        try {
+          unsubs.push(
+            await tauriListen<{ participants?: NativeParticipantInfo[] }>(
+              'lk://connected',
+              (payload) => {
+                if (cancelled) return;
+                setConnected(true);
+                if (Array.isArray(payload?.participants)) {
+                  setNativeParticipants(payload.participants);
+                }
+              }
+            ),
+            await tauriListen('lk://disconnected', () => {
+              if (!cancelled) setConnected(false);
+            }),
+            await tauriListen<NativeParticipantInfo>('lk://participant_connected', (p) => {
+              if (cancelled || !p?.identity) return;
+              setNativeParticipants((prev) => {
+                const idx = prev.findIndex((x) => x.identity === p.identity);
+                if (idx >= 0) {
+                  const next = [...prev];
+                  next[idx] = { ...next[idx], ...p };
+                  return next;
+                }
+                return [...prev, p];
+              });
+            }),
+            await tauriListen<{ identity?: string }>('lk://participant_disconnected', (p) => {
+              if (cancelled || !p?.identity) return;
+              setNativeParticipants((prev) => prev.filter((x) => x.identity !== p.identity));
+              setNativeFrames((prev) => {
+                if (!(p.identity! in prev)) return prev;
+                const next = { ...prev };
+                delete next[p.identity!];
+                return next;
+              });
+            }),
+            await tauriListen<{ identities?: string[] }>('lk://active_speakers', (payload) => {
+              if (cancelled) return;
+              const ids = Array.isArray(payload?.identities) ? payload.identities : [];
+              setActiveSpeakerIds(new Set(ids));
+              if (ids[0]) setLastSpeakerIdentity(ids[0]);
+            }),
+            await tauriListen<{ topic?: string; payload?: string }>('lk://data_received', (ev) => {
+              if (cancelled || ev?.topic !== 'media_sync' || !ev.payload) return;
+              try {
+                const parsed = JSON.parse(ev.payload) as {
+                  type?: string;
+                  data?: MediaSession;
+                };
+                if (parsed.type === 'media_state_updated' && parsed.data) {
+                  applyIncomingMediaSession(parsed.data);
+                } else if (parsed.type === 'media_cleared' || parsed.type === 'media_state_cleared') {
+                  applyIncomingMediaSession(null);
+                }
+              } catch {
+                // Ignore malformed frame
+              }
+            }),
+            await tauriListen<NativeVideoFrameEvent>('lk://video_frame', (frame) => {
+              if (cancelled || !frame?.participant_identity) return;
+              setNativeFrames((prev) => ({
+                ...prev,
+                [frame.participant_identity]: frame,
+              }));
+            }),
+            await tauriListen<{ message?: string }>('lk://error', (ev) => {
+              if (!cancelled && ev?.message) {
+                setError(ev.message);
+              }
+            })
+          );
+
+          if (cancelled) return;
+          const initialList = await tauriInvoke<NativeParticipantInfo[]>('lk_connect', {
+            url: activeRoomTarget.url,
+            token: activeRoomTarget.token,
+          });
+          if (cancelled) {
+            await tauriInvoke('lk_disconnect').catch(() => {});
+            return;
+          }
+          setConnected(true);
+          if (Array.isArray(initialList)) {
+            setNativeParticipants(initialList);
+          }
+
+          if (permissions?.can_publish !== false) {
+            if (initialMediaRef.current.mic) {
+              await tauriInvoke('lk_set_mic_enabled', { enabled: true }).catch((e) => {
+                setMicEnabled(false);
+                setError(`Microphone error: ${e instanceof Error ? e.message : String(e)}`);
+              });
+            } else {
+              setMicEnabled(false);
+            }
+            if (initialMediaRef.current.cam) {
+              await tauriInvoke('lk_set_camera_enabled', { enabled: true }).catch((e) => {
+                setCamEnabled(false);
+                setError(`Camera error: ${e instanceof Error ? e.message : String(e)}`);
+              });
+            } else {
+              setCamEnabled(false);
+            }
+          }
+        } catch (err) {
+          if (!cancelled) {
+            setError(err instanceof Error ? err.message : String(err));
+          }
+        }
+      };
+
+      void connectNative();
+
+      return () => {
+        cancelled = true;
+        unsubs.forEach((u) => u());
+        void tauriInvoke('lk_disconnect').catch(() => {});
+      };
+    }
 
     const room = new Room({
       adaptiveStream: true,
@@ -762,7 +1043,7 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
       void room.disconnect();
       roomRef.current = null;
     };
-  }, [activeRoomTarget, initialMode, permissions?.can_publish, waitingStatus]);
+  }, [activeRoomTarget, initialMode, permissions?.can_publish, waitingStatus, usingNativeLk, applyIncomingMediaSession]);
 
   // Poll / refresh join response while in Waiting Room so admission yields a live LiveKit token
   const refreshAdmission = useCallback(async () => {
@@ -1026,9 +1307,21 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
   }, [waitingStatus, currentUser, loadParticipantsAndRequests]);
 
   const toggleMic = async () => {
+    const next = !micEnabled;
+    if (usingNativeLk) {
+      try {
+        await tauriInvoke('lk_set_mic_enabled', { enabled: next });
+        setMicEnabled(next);
+        setNativeParticipants((prev) =>
+          prev.map((p) => (p.is_local ? { ...p, is_mic_muted: !next } : p))
+        );
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err));
+      }
+      return;
+    }
     const room = roomRef.current;
     if (!room) return;
-    const next = !micEnabled;
     try {
       await room.localParticipant.setMicrophoneEnabled(next);
       setMicEnabled(next);
@@ -1038,9 +1331,21 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
   };
 
   const toggleCam = async () => {
+    const next = !camEnabled;
+    if (usingNativeLk) {
+      try {
+        await tauriInvoke('lk_set_camera_enabled', { enabled: next });
+        setCamEnabled(next);
+        setNativeParticipants((prev) =>
+          prev.map((p) => (p.is_local ? { ...p, is_cam_muted: !next } : p))
+        );
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err));
+      }
+      return;
+    }
     const room = roomRef.current;
     if (!room) return;
-    const next = !camEnabled;
     try {
       await room.localParticipant.setCameraEnabled(next);
       setCamEnabled(next);
@@ -1400,9 +1705,14 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
     }
   };
 
-  const participantCount = Math.max(participants.length, backendParticipants.length || 1);
+  const activeParticipantCount = usingNativeLk ? nativeParticipants.length : participants.length;
+  const participantCount = Math.max(activeParticipantCount, backendParticipants.length || 1);
   const gridCols =
-    participants.length <= 1 ? '1fr' : participants.length <= 4 ? 'repeat(2, 1fr)' : 'repeat(3, 1fr)';
+    activeParticipantCount <= 1
+      ? '1fr'
+      : activeParticipantCount <= 4
+        ? 'repeat(2, 1fr)'
+        : 'repeat(3, 1fr)';
   const pendingSpeaking = speakingRequests.filter((r) => r.status === 'pending');
   const waitingParticipants = backendParticipants.filter((p) => p.waiting_status === 'waiting');
 
@@ -1681,7 +1991,23 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
                 paddingBottom: 2,
               }}
             >
-              {participants.length === 0 ? (
+              {usingNativeLk ? (
+                nativeParticipants.length === 0 ? (
+                  <div style={{ fontSize: 12, color: '#D0C5B2', padding: '6px 4px' }}>
+                    Connecting call audio &amp; people…
+                  </div>
+                ) : (
+                  nativeParticipants.map((p) => (
+                    <NativeParticipantTile
+                      key={p.identity}
+                      participant={p}
+                      frame={nativeFrames[p.identity]}
+                      isSpeaking={activeSpeakerIds.has(p.identity)}
+                      compact
+                    />
+                  ))
+                )
+              ) : participants.length === 0 ? (
                 <div style={{ fontSize: 12, color: '#D0C5B2', padding: '6px 4px' }}>
                   Connecting call audio &amp; people…
                 </div>
@@ -2223,7 +2549,7 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
               </div>
             )}
 
-            {!connected && participants.length === 0 ? (
+            {!connected && activeParticipantCount === 0 ? (
               <div
                 style={{
                   flex: 1,
@@ -2233,7 +2559,30 @@ export const MeetingRoom: React.FC<MeetingRoomProps> = ({
                   fontSize: 14,
                 }}
               >
-                Connecting to LiveKit studio room…
+                {usingNativeLk
+                  ? 'Connecting via native Rust LiveKit engine…'
+                  : 'Connecting to LiveKit studio room…'}
+              </div>
+            ) : usingNativeLk ? (
+              <div
+                className="km-meeting-grid"
+                style={{
+                  flex: 1,
+                  display: 'grid',
+                  gridTemplateColumns: gridCols,
+                  gap: 12,
+                }}
+              >
+                {nativeParticipants.map((p) => (
+                  <NativeParticipantTile
+                    key={p.identity}
+                    participant={p}
+                    frame={nativeFrames[p.identity]}
+                    isSpeaking={activeSpeakerIds.has(p.identity)}
+                    isPinned={pinnedIdentity === p.identity}
+                    onClick={() => togglePinParticipant(p.identity)}
+                  />
+                ))}
               </div>
             ) : sharedMedia || activeScreenSharer || effectiveLayout !== 'gallery' ? (
               /* Featured Stage View (Media Playing / Screen Share / Speaker Spotlight / Sidebar Strip) */
